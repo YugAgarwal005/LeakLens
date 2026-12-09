@@ -36,19 +36,19 @@ const NAMED_PATTERNS: NamedPattern[] = [
   { name: 'AWS Secret',       regex: /\b([A-Za-z0-9/+]{40})\b/g,                        minLen: 40, maxLen: 40 },
   // Stripe keys
   { name: 'Stripe Key',       regex: /\b((?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{24,})\b/g, minLen: 30, maxLen: 200 },
-  // OpenAI
-  { name: 'OpenAI Key',       regex: /\b(sk-[A-Za-z0-9]{32,}(?:T3BlbkFJ[A-Za-z0-9]{32,})?)\b/g, minLen: 36, maxLen: 300 },
+  // OpenAI (supports classic sk-..., T3BlbkFJ, and sk-proj-... without nested quantifiers)
+  { name: 'OpenAI Key',       regex: /\b(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,250})\b/g, minLen: 36, maxLen: 300 },
   // Google API key
-  { name: 'Google API Key',   regex: /\b(AIza[0-9A-Za-z_\-]{35})\b/g,                   minLen: 39, maxLen: 39 },
+  { name: 'Google API Key',   regex: /\b(AIza[0-9A-Za-z_-]{35})\b/g,                      minLen: 39, maxLen: 39 },
   // Twilio
   { name: 'Twilio SID',       regex: /\b(AC[a-f0-9]{32})\b/g,                            minLen: 34, maxLen: 34 },
   { name: 'Twilio Token',     regex: /\b(SK[a-f0-9]{32})\b/g,                            minLen: 34, maxLen: 34 },
   // Slack
-  { name: 'Slack Token',      regex: /\b(xox[bporas]-[0-9A-Za-z\-]{10,200})\b/g,        minLen: 14, maxLen: 210 },
+  { name: 'Slack Token',      regex: /\b(xox[bporas]-[0-9A-Za-z-]{10,200})\b/g,         minLen: 14, maxLen: 210 },
   // SendGrid
-  { name: 'SendGrid Key',     regex: /\b(SG\.[A-Za-z0-9_\-.]{22}\.[A-Za-z0-9_\-.]{43})\b/g, minLen: 69, maxLen: 69 },
+  { name: 'SendGrid Key',     regex: /\b(SG\.[A-Za-z0-9_.-]{22}\.[A-Za-z0-9_.-]{43})\b/g, minLen: 69, maxLen: 69 },
   // JWT (3 base64url segments)
-  { name: 'JWT',              regex: /\b(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)\b/g, minLen: 30, maxLen: 4096 },
+  { name: 'JWT',              regex: /\b(eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, minLen: 30, maxLen: 4096 },
   // SSH/RSA private key header
   { name: 'Private Key',      regex: /(-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)/g, minLen: 27, maxLen: 100 },
   // npm token
@@ -114,6 +114,11 @@ export class APIKeyDetector implements Detector {
         const key = match[1] ?? match[0];
         if (!key) continue;
         if (key.length < minLen || key.length > maxLen) continue;
+        // Guard AWS Secret against 40-char git commit SHAs and low-entropy normal words
+        if (name === 'AWS Secret') {
+          if (/^[0-9a-f]{40}$/i.test(key)) continue;
+          if (shannonEntropy(key) < MIN_ENTROPY) continue;
+        }
         const range = `${match.index}-${match.index + key.length}`;
         if (seenRanges.has(range)) continue;
         seenRanges.add(range);

@@ -28,15 +28,16 @@ const UPI_PSP_SUFFIXES = [
   'iciciprulife', 'allbank', 'andb', 'aubank',
 ];
 
-// Build regex: handle@(known_psps) — anchored to word boundary
+// Build regex: handle@(known_psps) — avoid matching email addresses like user@icici.com
 const PSP_PATTERN = UPI_PSP_SUFFIXES.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+// eslint-disable-next-line security/detect-non-literal-regexp -- Built from static allowlist of escaped NPCI PSP suffixes
 const UPI_REGEX = new RegExp(
-  `\\b([a-zA-Z0-9._\\-]{3,50}@(?:${PSP_PATTERN}))\\b`,
+  `\\b([a-zA-Z0-9._-]{3,50}@(?:${PSP_PATTERN}))\\b(?!\\.[a-zA-Z])`,
   'gi',
 );
 
-// Also match phone@upi format (numeric handles with @upi suffix)
-const UPI_PHONE_REGEX = /\b([6-9]\d{9}@[a-z]{2,20})\b/gi;
+// Also match phone@handle format (avoiding phone@domain.tld email addresses)
+const UPI_PHONE_REGEX = /\b([6-9]\d{9}@[a-z]{2,20})\b(?!\.[a-zA-Z])/gi;
 
 const CONTEXT_HIGH = ['upi', 'vpa', 'virtual payment', 'bhim', 'gpay', 'paytm', 'phonepe'];
 const CONTEXT_MEDIUM = ['payment', 'pay', 'transfer', 'send money'];

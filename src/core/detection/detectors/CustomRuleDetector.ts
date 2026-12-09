@@ -44,6 +44,7 @@ export class CustomRuleDetector implements Detector {
     }
 
     // Always add 'g' internally for exec loop — never expose to user input
+    // eslint-disable-next-line security/detect-non-literal-regexp -- User rule pattern is length-capped and validated via SafeRegexPatternSchema
     this.regex = new RegExp(rule.pattern, rule.flags + 'g');
     this.rule = rule;
     this.id = rule.id;
@@ -102,11 +103,12 @@ export class CustomRuleDetector implements Detector {
     }
 
     // Collapse multiple matches into a single result with a count
-    if (results.length > 1) {
+    const first = results[0];
+    if (results.length > 1 && first) {
       return [{
-        ...results[0]!,
+        ...first,
         matchCount: results.length,
-        maskedPreview: results[0]!.maskedPreview + (results.length > 1 ? ` +${results.length - 1} more` : ''),
+        maskedPreview: `${first.maskedPreview} +${results.length - 1} more`,
       }];
     }
 

@@ -39,7 +39,7 @@ export interface Detector {
    * @param context Sanitized field metadata (no raw value inside)
    * @returns Array of detection results (possibly empty)
    */
-  detect(value: RawFieldValue, context: FieldContext): DetectionResult[];
+  detect(_value: RawFieldValue, _context: FieldContext): DetectionResult[];
 }
 
 // ---------------------------------------------------------------------------

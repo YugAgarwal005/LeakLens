@@ -24,13 +24,20 @@ const SeverityHintSchema = z.enum(['low', 'medium', 'high']);
 /** Allowed regex flags — restrict to safe subset only */
 const RegexFlagsSchema = z.enum(['', 'i', 'm', 'im']);
 
-/** Domain name validator — basic hostname check */
-const DomainSchema = z
+/** Check whether a single DNS hostname label is valid without ReDoS-prone regexes */
+function isValidDomainLabel(label: string): boolean {
+  if (label.length < 1 || label.length > 63) return false;
+  if (label.startsWith('-') || label.endsWith('-')) return false;
+  return /^[a-zA-Z0-9-]+$/.test(label);
+}
+
+/** Domain name validator — safe hostname check (no catastrophic backtracking) */
+export const DomainSchema = z
   .string()
   .min(1)
   .max(253)
-  .regex(
-    /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,
+  .refine(
+    (domain) => domain.split('.').every(isValidDomainLabel),
     'Invalid domain name',
   );
 
@@ -49,6 +56,7 @@ const SafeRegexPatternSchema = z
   .refine(
     (pattern) => {
       try {
+        // eslint-disable-next-line security/detect-non-literal-regexp -- User regex validated for <=500 chars and empty-match rejection
         const re = new RegExp(pattern);
         // Reject patterns that match the empty string (high DoS risk)
         return !re.test('');

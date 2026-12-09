@@ -18,13 +18,13 @@
 import type { Detector } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
-/** Indian mobile: optional +91/0, then 10 digits starting 6–9 */
+/** Indian mobile: optional +91/0 prefix, then 10 digits starting 6–9 */
 const INDIA_MOBILE_REGEX =
-  /(?<!\d)(?:\+91[\s\-]?|0)?([6-9]\d{4}[\s\-]?\d{5})(?!\d)/g;
+  /(?<!\d)(?:(?:\+91|\+91[ -]|0)?([6-9]\d{4}[ -]?\d{5}))(?!\d)/g;
 
 /** International: + followed by country code and subscriber digits */
 const INTL_PHONE_REGEX =
-  /(?<!\d)\+([1-9]\d{1,3}[\s\-]?\d{3,5}[\s\-]?\d{3,9})(?!\d)/g;
+  /(?<!\d)\+([1-9]\d{1,3}[ -]?\d{3,5}[ -]?\d{3,9})(?!\d)/g;
 
 const SUPPRESS_AUTOCOMPLETE = ['tel', 'mobile', 'phone'];
 const CONTEXT_HIGH = ['phone', 'mobile', 'contact', 'whatsapp', 'call', 'number'];
@@ -57,7 +57,7 @@ export class PhoneDetector implements Detector {
     while ((match = INDIA_MOBILE_REGEX.exec(text)) !== null) {
       const raw = match[1];
       if (!raw) continue;
-      const digits = raw.replace(/[\s\-]/g, '');
+      const digits = raw.replace(/[ -]/g, '');
       if (digits.length !== 10) continue;
       const range = `${match.index}-${match.index + raw.length}`;
       if (seenRanges.has(range)) continue;

@@ -5,15 +5,16 @@
 // - Uses a top-level viewport container attached to document.documentElement.
 //   This ensures the badge is NEVER clipped by parent containers with `overflow: hidden`,
 //   `display: flex`, or fixed heights (critical for Google Search, Amazon, etc.).
-// - Positions dynamically via getBoundingClientRect() relative to viewport.
-// - Automatically updates coordinates on window scroll, resize, and user input.
-// - High z-index (2,147,483,646) and high-contrast solid colors ensure visibility on
-//   both dark and light themes.
+// - Uses `pointer-events: none` so the badge never blocks clicks on input controls
+//   (clear buttons, send icons, voice search buttons, or focusing the field).
+// - Positions dynamically via getBoundingClientRect() relative to viewport and prunes
+//   stale badges automatically when fields unmount (critical for SPAs).
 
 import type { RiskAssessment } from '../core/types/index.js';
 
 const BADGE_CLASS = 'leaklens-badge';
 const BADGE_CONTAINER_ID = 'leaklens-badge-container';
+const BADGE_STYLE_ATTR = 'data-leaklens';
 const BADGE_ID_PREFIX = 'leaklens-badge-';
 
 let badgeCounter = 0;
@@ -38,8 +39,8 @@ const BADGE_STYLES = `
   font-weight: 700;
   letter-spacing: 0.2px;
   line-height: 1.4;
-  pointer-events: auto;
-  cursor: pointer;
+  pointer-events: none;
+  z-index: 2147483646;
   opacity: 0;
   transition: opacity 0.18s ease;
   user-select: none;
@@ -71,30 +72,70 @@ export class BadgeManager {
   private activeFields = new Set<Element>();
   private container: HTMLElement | null = null;
   private styleInjected = false;
-  private scrollListenerAttached = false;
+  private enabled = true;
+  private repositionHandler: (() => void) | null = null;
 
-  constructor() {
+  constructor(enabled = true) {
+    this.enabled = enabled;
     this.injectStyles();
     this.attachGlobalRepositionListeners();
+  }
+
+  /** Enable or disable inline badge display at runtime. */
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.removeAll();
+    } else {
+      this.attachGlobalRepositionListeners();
+    }
   }
 
   /**
    * Update (or remove) the badge for a given field based on an assessment.
    */
   update(field: Element, assessment: RiskAssessment): void {
-    if (!assessment.shouldShowBadge) {
+    if (!this.enabled || !assessment.shouldShowBadge) {
       this.removeBadge(field);
       return;
     }
     this.showBadge(field, assessment);
   }
 
-  /** Remove all badges (called when extension is disabled mid-session). */
+  /** Remove badges belonging to fields that were unmounted from the DOM (SPAs). */
+  pruneDisconnected(): void {
+    for (const field of Array.from(this.activeFields)) {
+      if (!field.isConnected) {
+        this.removeBadge(field);
+      } else {
+        const badge = this.fieldBadges.get(field);
+        if (badge && badge.isConnected) {
+          this.positionBadge(field, badge);
+        }
+      }
+    }
+  }
+
+  /** Remove all badges (called when extension or badges are disabled). */
   removeAll(): void {
-    this.activeFields.forEach((field) => this.removeBadge(field));
+    this.activeFields.forEach((field) => {
+      const badge = this.fieldBadges.get(field);
+      badge?.remove();
+      this.fieldBadges.delete(field);
+    });
     this.activeFields.clear();
-    this.container?.remove();
+    document.getElementById(BADGE_CONTAINER_ID)?.remove();
     this.container = null;
+  }
+
+  /** Clean up all listeners and DOM nodes (called on teardown). */
+  destroy(): void {
+    this.removeAll();
+    if (this.repositionHandler && typeof window !== 'undefined') {
+      window.removeEventListener('scroll', this.repositionHandler, { capture: true });
+      window.removeEventListener('resize', this.repositionHandler);
+      this.repositionHandler = null;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -116,6 +157,7 @@ export class BadgeManager {
   }
 
   private showBadge(field: Element, assessment: RiskAssessment): void {
+    if (!field.isConnected) return;
     let badge = this.fieldBadges.get(field);
 
     if (!badge || !badge.isConnected) {
@@ -135,11 +177,11 @@ export class BadgeManager {
 
   private removeBadge(field: Element): void {
     const badge = this.fieldBadges.get(field);
+    this.fieldBadges.delete(field);
+    this.activeFields.delete(field);
     if (badge) {
       badge.classList.remove('visible');
-      setTimeout(() => badge?.remove(), 200);
-      this.fieldBadges.delete(field);
-      this.activeFields.delete(field);
+      setTimeout(() => badge.remove(), 200);
     }
   }
 
@@ -150,7 +192,14 @@ export class BadgeManager {
     }
 
     const rect = field.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) {
+    const isOffscreen =
+      (rect.width === 0 && rect.height === 0) ||
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right < 0 ||
+      rect.left > window.innerWidth;
+
+    if (isOffscreen) {
       badge.style.display = 'none';
       return;
     }
@@ -180,48 +229,62 @@ export class BadgeManager {
 
   private badgeLabel(assessment: RiskAssessment): string {
     const first = assessment.detections[0];
-    if (first) {
-      switch (first.category) {
-        case 'IDENTITY_GOV_IN':
-          return first.detectorId === 'aadhaar-v1' ? '🛡 ⚠ Aadhaar' : '🛡 ⚠ PAN Card';
-        case 'PAYMENT_CARD':
-          return '🛡 ⚠ Payment Card';
-        case 'PAYMENT_UPI':
-          return '🛡 ⚠ UPI ID';
-        case 'PAYMENT_BANK':
-          return '🛡 ⚠ Bank Account';
-        case 'AUTH_SECRET':
-          return '🛡 ⚠ API Secret';
-        case 'PERSONAL_CONTACT':
-          return '🛡 • Contact Info';
-        case 'CUSTOM':
-          return '🛡 ⚠ Sensitive Rule';
-      }
+    if (!first) return '🛡 ⚠ Sensitive Data';
+
+    let base: string;
+    switch (first.category) {
+      case 'IDENTITY_GOV_IN':
+        base =
+          first.detectorId === 'aadhaar-v1'
+            ? '🛡 ⚠ Aadhaar'
+            : first.detectorId === 'pan-v1'
+            ? '🛡 ⚠ PAN Card'
+            : '🛡 ⚠ Gov ID';
+        break;
+      case 'PAYMENT_CARD':
+        base = '🛡 ⚠ Payment Card';
+        break;
+      case 'PAYMENT_UPI':
+        base = '🛡 ⚠ UPI ID';
+        break;
+      case 'PAYMENT_BANK':
+        base = '🛡 ⚠ Bank Account';
+        break;
+      case 'AUTH_SECRET':
+        base = first.detectorId === 'password-heuristic-v1' ? '🛡 ⚠ Secret' : '🛡 ⚠ API Secret';
+        break;
+      case 'PERSONAL_CONTACT':
+        base = '🛡 • Contact Info';
+        break;
+      case 'CUSTOM':
+        base = '🛡 ⚠ Sensitive Rule';
+        break;
     }
-    return '🛡 ⚠ Sensitive Data';
+
+    const extra = assessment.detections.length - 1;
+    return extra > 0 ? `${base} +${extra}` : base;
   }
 
   private attachGlobalRepositionListeners(): void {
-    if (this.scrollListenerAttached || typeof window === 'undefined') return;
+    if (this.repositionHandler || typeof window === 'undefined') return;
 
-    const repositionAll = () => {
-      this.activeFields.forEach((field) => {
-        const badge = this.fieldBadges.get(field);
-        if (badge && badge.isConnected) {
-          this.positionBadge(field, badge);
-        }
-      });
+    this.repositionHandler = () => {
+      this.pruneDisconnected();
     };
 
-    window.addEventListener('scroll', repositionAll, { passive: true, capture: true });
-    window.addEventListener('resize', repositionAll, { passive: true });
-    this.scrollListenerAttached = true;
+    window.addEventListener('scroll', this.repositionHandler, { passive: true, capture: true });
+    window.addEventListener('resize', this.repositionHandler, { passive: true });
   }
 
   private injectStyles(): void {
     if (this.styleInjected || typeof document === 'undefined') return;
+    const existing = document.querySelector(`style[${BADGE_STYLE_ATTR}="badge-styles"]`);
+    if (existing) {
+      this.styleInjected = true;
+      return;
+    }
     const style = document.createElement('style');
-    style.setAttribute('data-leaklens', 'badge-styles');
+    style.setAttribute(BADGE_STYLE_ATTR, 'badge-styles');
     style.textContent = BADGE_STYLES;
     (document.head ?? document.documentElement).appendChild(style);
     this.styleInjected = true;

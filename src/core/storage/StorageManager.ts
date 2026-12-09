@@ -17,7 +17,7 @@ import {
 // Migration definitions
 // ---------------------------------------------------------------------------
 
-type MigrationFn = (raw: Record<string, unknown>) => Record<string, unknown>;
+type MigrationFn = (_raw: Record<string, unknown>) => Record<string, unknown>;
 
 /** Add new migrations here as {fromVersion, migrate} entries. */
 const MIGRATIONS: { fromVersion: number; migrate: MigrationFn }[] = [
@@ -57,21 +57,27 @@ export class StorageManager {
    */
   async load(): Promise<StorageSchema> {
     // Load local storage
-    const localRaw = await browser.storage.local.get(null) as Record<string, unknown>;
+    const localRaw = ((await browser.storage.local.get(null)) as Record<string, unknown> | undefined) ?? {};
 
     // Load managed storage (enterprise policy) — fail gracefully if unavailable
     let managedRaw: Record<string, unknown> = {};
     try {
-      managedRaw = await browser.storage.managed.get(null) as Record<string, unknown>;
+      if (browser.storage.managed) {
+        managedRaw = ((await browser.storage.managed.get(null)) as Record<string, unknown> | undefined) ?? {};
+      }
     } catch {
       // browser.storage.managed may not be available in all browsers/environments
       managedRaw = {};
     }
 
-    // Apply migrations to local data
-    const migratedLocal = localRaw['schemaVersion'] !== undefined
-      ? applyMigrations(localRaw)
-      : {};
+    // Apply migrations to local data; preserve partial keys even if schemaVersion was omitted
+    const hasLocalData = Object.keys(localRaw).length > 0;
+    const migratedLocal =
+      localRaw['schemaVersion'] !== undefined
+        ? applyMigrations(localRaw)
+        : hasLocalData
+        ? { ...localRaw, schemaVersion: 1 }
+        : {};
 
     // Merge: managed values take precedence over local values
     const merged = deepMerge(DEFAULT_STORAGE as unknown as Record<string, unknown>, migratedLocal, managedRaw);

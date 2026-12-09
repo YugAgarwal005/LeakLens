@@ -9,12 +9,11 @@
 // - 19 digits is the maximum valid card length (some Maestro/UnionPay cards).
 
 import type { Detector } from '../Detector.js';
-import { maskValue } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 import { luhnValidate } from '../algorithms/luhn.js';
 
-/** Finds digit sequences 13–19 chars, optionally separated by spaces/hyphens */
-const CARD_REGEX = /\b(\d{4}[\s\-]?\d{4}[\s\-]?\d{4}[\s\-]?\d{1,7}|\d{13,19})\b/g;
+/** Finds digit sequences 13–19 chars (4-4-4-*, 4-6-5 Amex, or contiguous digits) */
+const CARD_REGEX = /\b(\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{1,7}|\d{4}[ -]?\d{6}[ -]?\d{5}|\d{13,19})\b/g;
 
 /** Known card BIN prefix patterns */
 const BIN_PATTERNS: { scheme: string; pattern: RegExp }[] = [
@@ -68,7 +67,7 @@ export class CardDetector implements Detector {
       const raw = match[1];
       if (!raw) continue;
 
-      const digits = raw.replace(/[\s\-]/g, '');
+      const digits = raw.replace(/[\s-]/g, '');
 
       // Minimum length guard — Luhn passes on short all-zero strings
       if (digits.length < 13 || digits.length > 19) continue;

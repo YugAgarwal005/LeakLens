@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import type { WarningPayload, DataCategory, RiskLevel } from '../../src/core/types/index';
 import './WarningApp.css';
 

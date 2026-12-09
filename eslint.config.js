@@ -28,9 +28,17 @@ const config = [
       'security': securityPlugin,
     },
     rules: {
+      // TypeScript handles undefined identifiers strictly via tsconfig; disable JS no-undef
+      'no-undef': 'off',
+      // Use @typescript-eslint/no-unused-vars instead of base JS rule
+      'no-unused-vars': 'off',
+
       // TypeScript strict rules (without requiring full project type checking for now)
       '@typescript-eslint/no-explicit-any': 'error',
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
       '@typescript-eslint/no-non-null-assertion': 'warn',
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
 

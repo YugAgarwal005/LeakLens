@@ -16,8 +16,8 @@ import type { Detector } from '../Detector.js';
 import { maskValue } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
-/** IFSC format: 4 alpha + '0' + 6 alphanumeric */
-const IFSC_REGEX = /\b([A-Z]{4}0[A-Z0-9]{6})\b/g;
+/** IFSC format: 4 alpha + '0' + 6 alphanumeric (case-insensitive) */
+const IFSC_REGEX = /\b([A-Za-z]{4}0[A-Za-z0-9]{6})\b/g;
 
 /** Bank account number: 9–18 digits, not adjacent to more digits */
 const ACCT_REGEX = /\b(\d{9,18})\b/g;
@@ -51,7 +51,7 @@ export class BankDetector implements Detector {
         detectorId: this.id,
         category: this.category,
         confidence: contextSignals.length > 0 ? 'high' : 'medium',
-        maskedPreview: `${ifsc.slice(0, 4)}0XXXXXX`,
+        maskedPreview: `${ifsc.slice(0, 4).toUpperCase()}0XXXXXX`,
         matchCount: 1,
         contextSignals: [...contextSignals, 'IFSC'],
       });

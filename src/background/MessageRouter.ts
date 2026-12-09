@@ -15,11 +15,10 @@ import type {
   MsgGetDomainPolicy,
   MsgCheckApproval,
   MsgRecordApproval,
-  MsgGetSessionCounts,
 } from '../core/types/index.js';
-import { ApprovalTracker } from './ApprovalTracker.js';
-import { SessionCounter } from './SessionCounter.js';
-import { PolicyManager } from '../core/policy/PolicyManager.js';
+import type { ApprovalTracker } from './ApprovalTracker.js';
+import type { SessionCounter } from './SessionCounter.js';
+import type { PolicyManager } from '../core/policy/PolicyManager.js';
 import { StorageManager } from '../core/storage/StorageManager.js';
 
 export interface MessageSender {

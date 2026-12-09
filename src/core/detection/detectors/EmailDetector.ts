@@ -15,7 +15,7 @@ import type { Detector } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 // RFC 5322-simplified email regex (handles 99%+ of real emails)
-const EMAIL_REGEX = /\b([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})\b/g;
+const EMAIL_REGEX = /\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/g;
 
 const EMAIL_CONTEXT_SIGNALS = ['email', 'e-mail', 'mail', 'contact', 'inbox'];
 const SUPPRESS_AUTOCOMPLETE = ['email', 'username', 'webauthn'];

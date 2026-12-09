@@ -1,4 +1,3 @@
-import React from 'react';
 import './Onboarding.css';
 
 // ---------------------------------------------------------------------------
@@ -109,7 +108,7 @@ export default function OnboardingApp() {
           <a
             className="btn btn-secondary btn-xl"
             id="github-link"
-            href="https://github.com/leaklens/leaklens"
+            href="https://github.com/YugAgarwal005/LeakLens"
             target="_blank"
             rel="noreferrer noopener"
           >
@@ -184,9 +183,9 @@ export default function OnboardingApp() {
       <footer className="onboarding-footer">
         <span>LeakLens v0.1.0 — MIT License</span>
         <span>
-          <a href="https://github.com/leaklens/leaklens/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Privacy Policy</a>
+          <a href="https://github.com/YugAgarwal005/LeakLens/blob/main/docs/PRIVACY.md" target="_blank" rel="noreferrer">Privacy Policy</a>
           {' · '}
-          <a href="https://github.com/leaklens/leaklens/issues" target="_blank" rel="noreferrer">Report an Issue</a>
+          <a href="https://github.com/YugAgarwal005/LeakLens/issues" target="_blank" rel="noreferrer">Report an Issue</a>
         </span>
         <span>All detection is local · Nothing leaves your browser</span>
       </footer>

@@ -93,8 +93,19 @@ describe('APIKeyDetector — entropy detection', () => {
 });
 
 describe('APIKeyDetector — rejection cases', () => {
+  it('detects modern OpenAI sk-proj- key', () => {
+    const fakeProj = 'sk-proj-' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6';
+    const r = D.detect(raw(fakeProj), ctx());
+    expect(r.some(d => d.contextSignals.some(s => s.includes('OpenAI')))).toBe(true);
+  });
+
   it('ignores strings shorter than 16 chars', () => {
     expect(D.detect(raw('short'), ctx())).toHaveLength(0);
+  });
+
+  it('does NOT flag a 40-char git commit SHA-1 hash as an AWS Secret', () => {
+    const sha1 = '738b52c25bef8d08b444da54053d3b4e29d4ebe0';
+    expect(D.detect(raw(sha1), ctx())).toHaveLength(0);
   });
 });
 

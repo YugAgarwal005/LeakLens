@@ -72,6 +72,12 @@ describe('BankDetector — account number detection', () => {
     expect(r).toHaveLength(0);
   });
 
+  it('detects lowercase IFSC code (sbin0001234)', () => {
+    const r = D.detect(raw('sbin0001234'), ctx());
+    expect(r).toHaveLength(1);
+    expect(r[0]?.maskedPreview).toBe('SBIN0XXXXXX');
+  });
+
   it('suppresses on password field', () => {
     expect(D.detect(raw('SBIN0001234'), ctx({ isPasswordField: true }))).toHaveLength(0);
   });

@@ -13,7 +13,6 @@
 //   - These are checked optionally for HIGH confidence only.
 
 import type { Detector } from '../Detector.js';
-import { maskValue } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 /** Strict PAN regex: exactly AAAAA9999A */

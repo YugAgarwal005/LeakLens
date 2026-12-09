@@ -87,8 +87,7 @@
       color: var(--sub); transition: all 0.15s;
     }
     .nav-pill:hover { border-color: var(--accent); color: var(--accent); }
-
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+    .spa-status { font-size: 12px; color: var(--success); margin-top: 6px; min-height: 18px; }
   </style>
 </head>
 <body>
@@ -183,8 +182,7 @@
       <div class="field">
         <label for="repo-desc">Repository Description</label>
         <textarea id="repo-desc" name="description"
-          placeholder="Describe your project... (try pasting: ghp_1234567890abcdefghijklmnopqrstuvwxyzAB)">
-        </textarea>
+          placeholder="Describe your project... (try pasting: ghp_1234567890abcdefghijklmnopqrstuvwxyzAB)"></textarea>
         <span class="hint">Try pasting a GitHub PAT (e.g. ghp_1234567890abcdefghijklmnopqrstuvwxyzAB) or AWS key (e.g. AKIAIOSFODNN7EXAMPLE)</span>
       </div>
       <div class="field">
@@ -202,10 +200,10 @@
     <div class="scenario-title">🔐 Scenario 4 — Accidental password paste in wrong field</div>
     <form id="feedback-form" action="https://httpbin.org/post" method="POST">
       <div class="field">
-        <label for="feedback-text">Feedback / Bug Report</label>
-        <textarea id="feedback-text" name="feedback"
-          placeholder="Describe the issue... (try pasting: MySecr3t!P@ssw0rd here)"></textarea>
-        <span class="hint">Try pasting a complex password like MySecr3t!P@ssw0rd in this comment box</span>
+        <label for="coupon-field">Promo / Referral Code</label>
+        <input id="coupon-field" name="referral" type="text"
+          placeholder="Enter referral code... (try pasting: MySecr3t!P@ssw0rd)" />
+        <span class="hint">Try pasting a complex password like MySecr3t!P@ssw0rd in this non-password field</span>
       </div>
       <div class="form-row">
         <div class="field">
@@ -219,11 +217,51 @@
             placeholder="user@example.com in a non-email field" />
         </div>
       </div>
-      <button type="submit" class="submit-btn">Submit Feedback →</button>
+      <button type="submit" class="submit-btn">Submit Referral →</button>
     </form>
   </section>
 
+  <!-- Scenario 5: SPA Search & AI Chat Enter-key testing -->
+  <section class="scenario">
+    <div class="scenario-title">💬 Scenario 5 — SPA Search &amp; AI Chat (Enter Key Submission)</div>
+    <div style="background: var(--bg1); border: 1px solid var(--border); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 16px;">
+      <form id="spa-search-form" onsubmit="event.preventDefault(); document.getElementById('spa-search-out').textContent = 'Submitted search: ' + document.getElementById('spa-search-input').value;" style="padding: 0; border: none; background: transparent;">
+        <div class="field">
+          <label for="spa-search-input">JS-Handled Search Bar (press Enter) ⚠</label>
+          <input id="spa-search-input" name="q" type="search" placeholder="Type normal query or 2345 6789 0124 and press Enter..." />
+          <div id="spa-search-out" class="spa-status"></div>
+        </div>
+      </form>
+
+      <div class="field">
+        <label for="spa-chat-box">AI Chat Box without &lt;form&gt; (press Enter) ⚠</label>
+        <div id="spa-chat-box" contenteditable="true" role="textbox" enterkeyhint="send"
+          style="background: var(--bg2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-height: 44px; font-size: 13px;"
+          aria-placeholder="Ask anything... (try 2345 6789 0124 + Enter)"></div>
+        <button id="spa-chat-send" type="button" class="submit-btn" style="margin-top: 6px;">Send Chat Message →</button>
+        <div id="spa-chat-out" class="spa-status"></div>
+      </div>
+    </div>
+  </section>
+
 </div>
+<script>
+  const chatBox = document.getElementById('spa-chat-box');
+  const chatOut = document.getElementById('spa-chat-out');
+  const sendChat = () => {
+    const text = (chatBox.innerText || chatBox.textContent || '').trim();
+    if (!text) return;
+    chatOut.textContent = 'Sent message: ' + text;
+    chatBox.textContent = '';
+  };
+  chatBox.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendChat();
+    }
+  });
+  document.getElementById('spa-chat-send').addEventListener('click', sendChat);
+</script>
 </body>
 </html>
 

@@ -7,8 +7,15 @@ import type { FieldContext, RawFieldValue } from '../../../src/core/types/index.
 const D = new UPIDetector();
 const raw = (s: string): RawFieldValue => s as RawFieldValue;
 const ctx = (o: Partial<FieldContext> = {}): FieldContext => ({
-  fieldType: 'text', fieldName: '', labelText: '', formActionOrigin: 'https://example.com',
-  placeholder: '', autocomplete: '', isPasswordField: false, isInsideFrame: false, ...o,
+  fieldType: 'text',
+  fieldName: '',
+  labelText: '',
+  formActionOrigin: 'https://example.com',
+  placeholder: '',
+  autocomplete: '',
+  isPasswordField: false,
+  isInsideFrame: false,
+  ...o,
 });
 
 describe('UPIDetector', () => {
@@ -48,6 +55,12 @@ describe('UPIDetector', () => {
     // foo@gmail.com should NOT match UPI (gmail is not a PSP)
     const r = D.detect(raw('foo@gmail.com'), ctx());
     expect(r).toHaveLength(0);
+  });
+
+  it('rejects email addresses on bank-like domains (e.g. 9876543210@gmail.com or user@icici.com)', () => {
+    expect(D.detect(raw('9876543210@gmail.com'), ctx())).toHaveLength(0);
+    expect(D.detect(raw('support@icici.com'), ctx())).toHaveLength(0);
+    expect(D.detect(raw('9876543210@sbi.co.in'), ctx())).toHaveLength(0);
   });
 
   it('does not detect in a password field', () => {

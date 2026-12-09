@@ -12,12 +12,15 @@ import { maskValue } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 import { verhoeffValidate } from '../algorithms/verhoeff.js';
 
-/** Matches 12-digit sequences (starting with 2–9) with optional spaces or hyphens every 4 digits */
+/** Matches 12-digit sequences (starting with 2-9) with optional single space, tab, or hyphen separator every 4 digits */
 const AADHAAR_REGEX =
-  /\b([2-9]\d{3}[\s\-]*\d{4}[\s\-]*\d{4})\b/g;
+  /\b([2-9]\d{3}[ \t-]?\d{4}[ \t-]?\d{4})\b/g;
 
 /** First digit must be 2–9 per UIDAI specification */
 const VALID_FIRST_DIGIT = /^[2-9]/;
+
+/** Reject trivial all-identical digits (e.g. 222222222222) */
+const ALL_SAME_DIGIT = /^(\d)\1{11}$/;
 
 /** Context signals that increase confidence */
 const CONTEXT_SIGNALS_HIGH = [
@@ -54,8 +57,9 @@ export class AadhaarDetector implements Detector {
       if (!raw) continue;
 
       // Strip separators to get pure digits
-      const digits = raw.replace(/[\s\-]/g, '');
+      const digits = raw.replace(/[ \t-]/g, '');
       if (digits.length !== 12) continue;
+      if (ALL_SAME_DIGIT.test(digits)) continue;
 
       // UIDAI: first digit must be 2–9
       if (!VALID_FIRST_DIGIT.test(digits)) continue;

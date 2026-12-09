@@ -1,13 +1,19 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import type { DataCategory, DomainPolicyType } from '../../src/core/types/index';
+import { StorageManager } from '../../src/core/storage/StorageManager';
 import './App.css';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-interface SessionCounts { counts: Partial<Record<DataCategory, number>>; total: number; }
-interface DomainPolicy { policyType: DomainPolicyType; }
+interface SessionCounts {
+  counts: Partial<Record<DataCategory, number>>;
+  total: number;
+}
+interface DomainPolicy {
+  policyType: DomainPolicyType;
+}
 
 const CATEGORY_LABELS: Record<DataCategory, string> = {
   IDENTITY_GOV_IN:  'Gov ID',
@@ -42,27 +48,35 @@ async function queryActiveTab() {
   return tabs[0] ?? null;
 }
 
+function extractHttpOrigin(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
 // ---------------------------------------------------------------------------
 // App component
 // ---------------------------------------------------------------------------
 
 export default function App() {
-  const [enabled, setEnabled]         = useState(true);
-  const [policy, setPolicy]           = useState<DomainPolicyType>('default');
-  const [origin, setOrigin]           = useState<string>('');
-  const [session, setSession]         = useState<SessionCounts>({ counts: {}, total: 0 });
-  const [loading, setLoading]         = useState(true);
+  const [enabled, setEnabled] = useState(true);
+  const [policy, setPolicy]   = useState<DomainPolicyType>('default');
+  const [origin, setOrigin]   = useState<string>('');
+  const [session, setSession] = useState<SessionCounts>({ counts: {}, total: 0 });
+  const [loading, setLoading] = useState(true);
 
-  // Load data on mount
-  useEffect(() => {
-    void load();
-  }, []);
-
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const tab = await queryActiveTab();
-      const tabOrigin = tab?.url ? (() => { try { return new URL(tab.url!).origin; } catch { return ''; } })() : '';
+      const tabOrigin = extractHttpOrigin(tab?.url);
       setOrigin(tabOrigin);
 
       const [sessionRes, settingsRes, policyRes] = await Promise.all([
@@ -86,17 +100,29 @@ export default function App() {
       // Service worker unavailable
     }
     setLoading(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    void load();
+
+    const onChanged = (_changes: Record<string, unknown>, area: string) => {
+      if (area === 'local' || area === 'managed') {
+        StorageManager.getInstance().invalidateCache();
+        void load();
+      }
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
+  }, [load]);
 
   const toggleEnabled = useCallback(async () => {
     const next = !enabled;
     setEnabled(next);
     try {
-      const existing = await browser.storage.local.get('settings') as { settings?: Record<string, unknown> };
-      await browser.storage.local.set({
-        settings: { ...(existing.settings ?? {}), enabled: next },
-      });
-    } catch { /* ignore */ }
+      await StorageManager.getInstance().updateSettings({ enabled: next });
+    } catch {
+      // ignore storage errors
+    }
   }, [enabled]);
 
   const openOptions = useCallback(() => {
@@ -107,11 +133,15 @@ export default function App() {
   const statEntries = Object.entries(CATEGORY_LABELS) as [DataCategory, string][];
   const activeStats = statEntries
     .map(([cat, label]) => ({ cat, label, count: session.counts[cat] ?? 0 }))
-    .filter(s => s.count > 0)
+    .filter((s) => s.count > 0)
     .sort((a, b) => b.count - a.count)
     .slice(0, 4);
 
-  const policyInfo = POLICY_LABELS[policy];
+  const effectiveStatus = !enabled
+    ? { label: 'Paused', dot: 'dot-excluded', desc: 'Protection is paused globally' }
+    : !origin
+    ? { label: 'Standby', dot: 'dot-excluded', desc: 'Only active on http/https webpages' }
+    : POLICY_LABELS[policy];
 
   return (
     <div className="popup-root">
@@ -131,12 +161,14 @@ export default function App() {
 
       {/* ── Site status ── */}
       <div className="site-status" role="status" aria-label="Site protection status">
-        <span className={`site-status-dot ${policyInfo.dot}`} aria-hidden="true" />
+        <span className={`site-status-dot ${effectiveStatus.dot}`} aria-hidden="true" />
         <div className="site-status-info">
-          <div className="site-status-origin" title={origin || 'No page active'}>
-            {origin ? origin.replace(/^https?:\/\//, '') : 'No page active'}
+          <div className="site-status-origin" title={origin || 'Browser / local page'}>
+            {origin ? origin.replace(/^https?:\/\//, '') : 'Browser page'}
           </div>
-          <div className="site-status-policy">{policyInfo.label} — {policyInfo.desc}</div>
+          <div className="site-status-policy">
+            {effectiveStatus.label} — {effectiveStatus.desc}
+          </div>
         </div>
       </div>
 
@@ -154,7 +186,16 @@ export default function App() {
         ) : (
           <>
             {/* Total */}
-            <div className="stat-card" style={{ gridColumn: '1/-1', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+            <div
+              className="stat-card"
+              style={{
+                gridColumn: '1/-1',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '6px',
+              }}
+            >
               <span className="stat-label" style={{ fontSize: '12px' }}>Total warnings</span>
               <span className={`stat-count ${statColorClass(session.total)}`} style={{ fontSize: '28px' }}>
                 {session.total}
@@ -183,7 +224,7 @@ export default function App() {
             type="checkbox"
             id="master-toggle-input"
             checked={enabled}
-            onChange={toggleEnabled}
+            onChange={() => void toggleEnabled()}
           />
           <span className="toggle-track" />
         </label>
@@ -195,14 +236,17 @@ export default function App() {
           href="#"
           className="popup-footer-link"
           id="open-options-link"
-          onClick={(e) => { e.preventDefault(); openOptions(); }}
+          onClick={(e) => {
+            e.preventDefault();
+            openOptions();
+          }}
           aria-label="Open settings page"
         >
           ⚙ Settings
         </a>
         <span style={{ fontSize: '10px', color: 'var(--text-dim)' }}>v0.1.0</span>
         <a
-          href="https://github.com/leaklens/leaklens"
+          href="https://github.com/YugAgarwal005/LeakLens"
           target="_blank"
           rel="noreferrer noopener"
           className="popup-footer-link"

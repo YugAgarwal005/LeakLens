@@ -2,8 +2,7 @@
 // MV3 service worker initialised using WXT's defineBackground helper.
 //
 // All event listeners MUST be registered synchronously at the top level.
-// State must not be stored in module-level variables that survive restarts
-// — use chrome.storage.session for ephemeral cross-restart state.
+// Ephemeral cross-restart state uses browser.storage.session via hydrate().
 
 import { StorageManager } from '../src/core/storage/StorageManager';
 import { PolicyManager } from '../src/core/policy/PolicyManager';
@@ -22,10 +21,18 @@ export default defineBackground(() => {
   const sessionCounter = new SessionCounter();
   const messageRouter = new MessageRouter(approvalTracker, sessionCounter, policyManager);
 
+  const readyPromise = Promise.all([
+    approvalTracker.hydrate(),
+    sessionCounter.hydrate(),
+    storageManager.get().catch(() => undefined),
+  ]);
+
   // ---------------------------------------------------------------------------
   // Extension lifecycle
   // ---------------------------------------------------------------------------
   browser.runtime.onInstalled.addListener((details) => {
+    void storageManager.get().catch(() => {});
+
     if (details.reason === 'install') {
       // Fresh install — open the onboarding page
       browser.tabs.create({ url: browser.runtime.getURL('/onboarding.html') }).catch(() => {
@@ -34,30 +41,31 @@ export default defineBackground(() => {
     }
 
     // Auto-inject content scripts into existing http/https tabs so users don't have to reload them
-    browser.tabs.query({ url: ['http://*/*', 'https://*/*'] }).then((tabs) => {
-      for (const tab of tabs) {
-        if (tab.id) {
-          browser.scripting
-            .executeScript({
-              target: { tabId: tab.id, allFrames: true },
-              files: ['/content-scripts/content.js'],
-            })
-            .catch(() => {});
+    browser.tabs
+      .query({ url: ['http://*/*', 'https://*/*'] })
+      .then((tabs) => {
+        for (const tab of tabs) {
+          if (tab.id) {
+            browser.scripting
+              .executeScript({
+                target: { tabId: tab.id, allFrames: true },
+                files: ['/content-scripts/content.js'],
+              })
+              .catch(() => {});
+          }
         }
-      }
-    }).catch(() => {});
+      })
+      .catch(() => {});
   });
 
   // ---------------------------------------------------------------------------
   // Message routing — validates and routes all inter-component messages
   // ---------------------------------------------------------------------------
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    messageRouter
-      .handle(message, sender)
+    void readyPromise
+      .then(() => messageRouter.handle(message, sender))
       .then((response) => {
-        if (response !== undefined) {
-          sendResponse(response);
-        }
+        sendResponse(response);
       })
       .catch(() => {
         // Errors in message handling must not surface raw content
@@ -82,21 +90,26 @@ export default defineBackground(() => {
   // ---------------------------------------------------------------------------
   browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
     if (changeInfo.status === 'loading') {
-      approvalTracker.invalidateTab(tabId);
+      void readyPromise.then(() => approvalTracker.invalidateTab(tabId));
     }
   });
 
   browser.tabs.onRemoved.addListener((tabId) => {
-    approvalTracker.invalidateTab(tabId);
+    void readyPromise.then(() => approvalTracker.invalidateTab(tabId));
   });
 
   // ---------------------------------------------------------------------------
   // Periodic cleanup — remove expired approvals every 10 minutes
   // ---------------------------------------------------------------------------
-  browser.alarms.create('leaklens-prune-approvals', { periodInMinutes: 10 });
+  void browser.alarms.get('leaklens-prune-approvals').then((existing) => {
+    if (!existing) {
+      browser.alarms.create('leaklens-prune-approvals', { periodInMinutes: 10 });
+    }
+  });
+
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'leaklens-prune-approvals') {
-      approvalTracker.pruneExpired();
+      void readyPromise.then(() => approvalTracker.pruneExpired());
     }
   });
 });
