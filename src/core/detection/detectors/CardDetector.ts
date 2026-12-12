@@ -9,23 +9,38 @@
 // - 19 digits is the maximum valid card length (some Maestro/UnionPay cards).
 
 import type { Detector } from '../Detector.js';
+import { matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 import { luhnValidate } from '../algorithms/luhn.js';
 
 /** Finds digit sequences 13–19 chars (4-4-4-*, 4-6-5 Amex, or contiguous digits) */
 const CARD_REGEX = /\b(\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{1,7}|\d{4}[ -]?\d{6}[ -]?\d{5}|\d{13,19})\b/g;
 
-/** Known card BIN prefix patterns */
-const BIN_PATTERNS: { scheme: string; pattern: RegExp }[] = [
-  { scheme: 'Visa',       pattern: /^4/ },
-  { scheme: 'Mastercard', pattern: /^5[1-5]|^2[2-7]/ },
-  { scheme: 'Amex',       pattern: /^3[47]/ },
-  { scheme: 'Discover',   pattern: /^6(?:011|5)/ },
-  { scheme: 'RuPay',      pattern: /^60|^65|^81|^82/ },
-  { scheme: 'Maestro',    pattern: /^(?:5018|5020|5038|6304|6759|676[1-3])/ },
-  { scheme: 'JCB',        pattern: /^35/ },
-  { scheme: 'Diners',     pattern: /^3(?:0[0-5]|[68])/ },
-  { scheme: 'UnionPay',   pattern: /^62/ },
+interface BinRule {
+  scheme: string;
+  lengths?: readonly number[];
+  matches: (digits: string) => boolean;
+}
+
+/** Known card BIN prefix + length rules */
+const BIN_PATTERNS: readonly BinRule[] = [
+  { scheme: 'Visa',       lengths: [13, 16, 19], matches: (d) => /^4/.test(d) },
+  {
+    scheme: 'Mastercard',
+    lengths: [16],
+    matches: (d) => {
+      if (/^5[1-5]/.test(d)) return true;
+      const first4 = Number(d.slice(0, 4));
+      return d.length >= 4 && first4 >= 2221 && first4 <= 2720;
+    },
+  },
+  { scheme: 'Amex',       lengths: [15],         matches: (d) => /^3[47]/.test(d) },
+  { scheme: 'Discover',                          matches: (d) => /^6(?:011|5)/.test(d) },
+  { scheme: 'RuPay',                             matches: (d) => /^60|^65|^81|^82/.test(d) },
+  { scheme: 'Maestro',                           matches: (d) => /^(?:5018|5020|5038|6304|6759|676[1-3])/.test(d) },
+  { scheme: 'JCB',                               matches: (d) => /^35/.test(d) },
+  { scheme: 'Diners',                            matches: (d) => /^3(?:0[0-5]|[68])/.test(d) },
+  { scheme: 'UnionPay',                          matches: (d) => /^62/.test(d) },
 ];
 
 const CONTEXT_SIGNALS = [
@@ -58,7 +73,7 @@ export class CardDetector implements Detector {
 
     const results: DetectionResult[] = [];
     const text = value as string;
-    const contextText = this.buildContextText(context);
+    const contextSignals = matchContextKeywords(context, CONTEXT_SIGNALS);
 
     let match: RegExpExecArray | null;
     CARD_REGEX.lastIndex = 0;
@@ -78,9 +93,8 @@ export class CardDetector implements Detector {
       // Luhn validation
       if (!luhnValidate(digits)) continue;
 
-      // BIN prefix matching
+      // BIN prefix + network length matching
       const matchedScheme = this.matchBin(digits);
-      const contextSignals = this.scoreContext(contextText);
       const hasExpectedFieldType = EXPECTED_FIELD_TYPES.has(context.fieldType);
 
       let confidence: DetectionResult['confidence'];
@@ -109,20 +123,11 @@ export class CardDetector implements Detector {
   }
 
   private matchBin(digits: string): string | null {
-    for (const { scheme, pattern } of BIN_PATTERNS) {
-      if (pattern.test(digits)) return scheme;
+    for (const rule of BIN_PATTERNS) {
+      if (rule.lengths && !rule.lengths.includes(digits.length)) continue;
+      if (rule.matches(digits)) return rule.scheme;
     }
     return null;
-  }
-
-  private buildContextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete]
-      .join(' ')
-      .toLowerCase();
-  }
-
-  private scoreContext(text: string): string[] {
-    return CONTEXT_SIGNALS.filter((s) => text.includes(s));
   }
 
   private buildPreview(digits: string, scheme: string | null): string {

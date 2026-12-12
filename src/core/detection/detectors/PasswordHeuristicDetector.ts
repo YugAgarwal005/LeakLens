@@ -19,6 +19,7 @@
 //   - Fields labelled clearly as "comment", "message", "description"
 
 import type { Detector } from '../Detector.js';
+import { matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 const MIN_LEN = 8;
@@ -66,8 +67,7 @@ export class PasswordHeuristicDetector implements Detector {
     if (hasSpaces(text)) return [];
 
     // Suppress if field is clearly for long-form content
-    const contextText = [context.labelText, context.placeholder, context.fieldName].join(' ').toLowerCase();
-    if (SUPPRESS_LABELS.some((s) => contextText.includes(s))) return [];
+    if (matchContextKeywords(context, SUPPRESS_LABELS, false).length > 0) return [];
 
     // Must look like a password (complexity + variety)
     if (!hasPasswordComplexity(text)) return [];

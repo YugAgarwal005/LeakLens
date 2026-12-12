@@ -64,3 +64,80 @@ export function maskValue(matched: string, minLen = 8): string {
   const middle = 'X'.repeat(Math.max(2, matched.length - 8));
   return `${lead}${middle}${tail}`;
 }
+
+// ---------------------------------------------------------------------------
+// Shared whole-word context matcher — used by all detectors
+// ---------------------------------------------------------------------------
+
+/**
+ * Splits camelCase, underscores, and hyphens into space-separated words and
+ * lowercases the result. Callers that lowercase raw metadata (such as
+ * FieldObserver.buildContext) must run this BEFORE lowercasing so camelCase
+ * boundaries (e.g. "panNumber" -> "pan number") are preserved.
+ */
+export function normalizeContextText(text: string): string {
+  return text
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isAlphaNumChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90);
+}
+
+/**
+ * Checks whether a normalized keyword appears as a whole word (bounded by
+ * non-alphanumeric characters or string boundaries) inside normalizedText.
+ */
+export function containsWholeWord(normalizedText: string, normalizedKeyword: string): boolean {
+  if (!normalizedKeyword) return false;
+  let idx = 0;
+  while ((idx = normalizedText.indexOf(normalizedKeyword, idx)) !== -1) {
+    const before = idx > 0 ? normalizedText[idx - 1] : undefined;
+    const afterIdx = idx + normalizedKeyword.length;
+    const after = afterIdx < normalizedText.length ? normalizedText[afterIdx] : undefined;
+    if (!isAlphaNumChar(before) && !isAlphaNumChar(after)) {
+      return true;
+    }
+    idx += 1;
+  }
+  return false;
+}
+
+/**
+ * Returns every keyword from `keywords` that appears as a whole word inside
+ * the normalized `FieldContext` (or raw text string).
+ */
+export function matchContextKeywords(
+  source: FieldContext | string,
+  keywords: readonly string[],
+  includeAutocomplete = true,
+): string[] {
+  const rawSource =
+    typeof source === 'string'
+      ? source
+      : [
+          source.labelText,
+          source.placeholder,
+          source.fieldName,
+          ...(includeAutocomplete ? [source.autocomplete] : []),
+        ].join(' ');
+
+  const normalized = normalizeContextText(rawSource);
+  if (!normalized) return [];
+
+  const matched: string[] = [];
+  for (const kw of keywords) {
+    const normKw = normalizeContextText(kw);
+    if (normKw && containsWholeWord(normalized, normKw)) {
+      matched.push(kw);
+    }
+  }
+  return matched;
+}

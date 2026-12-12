@@ -8,7 +8,7 @@ import type { StorageSchema } from '../types/index.js';
 // Sub-schemas
 // ---------------------------------------------------------------------------
 
-const DataCategorySchema = z.enum([
+export const DataCategorySchema = z.enum([
   'IDENTITY_GOV_IN',
   'PAYMENT_CARD',
   'PAYMENT_UPI',
@@ -45,14 +45,14 @@ export const DomainSchema = z
 // Custom detector rule schema
 // ---------------------------------------------------------------------------
 
-/** Maximum allowed pattern length to prevent regex DoS via enormous patterns */
-const MAX_PATTERN_LENGTH = 500;
+/** Maximum allowed pattern length shared across schema validation, UI, and detector execution */
+export const MAX_CUSTOM_PATTERN_LENGTH = 500;
 
-/** Safe pattern validator: rejects empty-match patterns and applies length limit */
+/** Safe pattern validator: rejects empty-match patterns and applies shared length limit */
 const SafeRegexPatternSchema = z
   .string()
   .min(1, 'Pattern must not be empty')
-  .max(MAX_PATTERN_LENGTH, `Pattern must not exceed ${MAX_PATTERN_LENGTH} characters`)
+  .max(MAX_CUSTOM_PATTERN_LENGTH, `Pattern must not exceed ${MAX_CUSTOM_PATTERN_LENGTH} characters`)
   .refine(
     (pattern) => {
       try {

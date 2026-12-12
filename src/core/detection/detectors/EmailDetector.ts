@@ -12,6 +12,7 @@
 // a free-text feedback box or a code-entry field.
 
 import type { Detector } from '../Detector.js';
+import { matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 // RFC 5322-simplified email regex (handles 99%+ of real emails)
@@ -35,8 +36,7 @@ export class EmailDetector implements Detector {
     if (SUPPRESS_AUTOCOMPLETE.some((s) => context.autocomplete.includes(s))) return [];
 
     const text = value as string;
-    const contextText = this.contextText(context);
-    const emailContextSignals = EMAIL_CONTEXT_SIGNALS.filter((s) => contextText.includes(s));
+    const emailContextSignals = matchContextKeywords(context, EMAIL_CONTEXT_SIGNALS);
 
     // If the field is labelled for email entry, also suppress
     if (emailContextSignals.length > 0) return [];
@@ -71,9 +71,5 @@ export class EmailDetector implements Detector {
       ? `${local[0]}${'•'.repeat(local.length - 2)}${local[local.length - 1]}`
       : '••';
     return `${masked}${domain}`;
-  }
-
-  private contextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete].join(' ').toLowerCase();
   }
 }

@@ -11,9 +11,7 @@ export default defineConfig({
     description:
       'Privacy-first, real-time sensitive data protection. Detects and warns before you accidentally expose sensitive information.',
     version: '0.1.0',
-    permissions: ['storage', 'activeTab', 'tabs', 'scripting', 'alarms'],
-    // <all_urls> is declared as optional and requested during onboarding
-    optional_host_permissions: ['<all_urls>'],
+    permissions: ['storage', 'activeTab'],
     content_security_policy: {
       extension_pages: "script-src 'self'; object-src 'none'; connect-src 'none';",
     },
@@ -31,29 +29,20 @@ export default defineConfig({
         '128': 'icons/icon-128.png',
       },
     },
-    options_ui: {
-      page: 'options.html',
-      open_in_tab: true,
-    },
-    web_accessible_resources:
-      browser === 'firefox'
-        ? ['warning.html', 'chunks/*', 'assets/*']
-        : [
-            {
-              resources: ['warning.html', 'chunks/*', 'assets/*'],
-              matches: ['<all_urls>'],
-            },
-          ],
-    // Firefox requires a unique extension ID in browser_specific_settings
-    ...(browser === 'firefox'
+    ...(browser !== 'firefox'
       ? {
+          storage: {
+            managed_schema: 'managed_schema.json',
+          },
+        }
+      : {
+          // Firefox requires a unique extension ID in browser_specific_settings
           browser_specific_settings: {
             gecko: {
               id: 'leaklens@leaklens.io',
               strict_min_version: '115.0',
             },
           },
-        }
-      : {}),
+        }),
   }),
 });

@@ -1,3 +1,4 @@
+import { UPI_PSP_COUNT } from '../../src/core/detection/detectors/UPIDetector';
 import './Onboarding.css';
 
 // ---------------------------------------------------------------------------
@@ -39,7 +40,7 @@ const FEATURES = [
     icon: '🏢',
     color: '#ff6b81',
     title: 'Enterprise Ready',
-    desc: 'Architecture supports chrome.storage.managed overlay for IT-managed policy deployment.',
+    desc: 'Supports chrome.storage.managed policy overlays (with managed_schema.json) for IT-managed domains, settings, and custom rules.',
   },
 ];
 
@@ -57,8 +58,8 @@ const STEPS = [
     desc: 'If a form submission would expose sensitive data, you see exactly what was detected (masked) and choose to go back or proceed.',
   },
   {
-    title: 'Approve is temporary',
-    desc: '"Submit anyway" approval lasts 5 minutes or until you navigate. It is never remembered permanently.',
+    title: 'Single-use approval',
+    desc: '"Submit anyway" approves only replaying that exact submission once. Any new or edited data triggers a fresh warning.',
   },
 ];
 
@@ -66,7 +67,7 @@ const DETECTOR_PILLS = [
   { name: 'Aadhaar (Verhoeff)',  color: '#ff4757' },
   { name: 'PAN Card',            color: '#ff4757' },
   { name: 'Payment Cards (Luhn)',color: '#ffa502' },
-  { name: 'UPI ID (47 PSPs)',    color: '#2ed573' },
+  { name: `UPI ID (${UPI_PSP_COUNT} PSPs)`, color: '#2ed573' },
   { name: 'IFSC / Bank Account', color: '#70a1ff' },
   { name: 'API Keys & Tokens',   color: '#ff6b81' },
   { name: 'Password Heuristic',  color: '#ff6b81' },

@@ -1,0 +1,96 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "description": "Configuration schema version (currently 1)."
+    },
+    "settings": {
+      "type": "object",
+      "description": "Extension settings overlaid onto local configuration.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Global LeakLens protection toggle."
+        },
+        "badgeEnabled": {
+          "type": "boolean",
+          "description": "Show inline warning badges on fields while typing or pasting."
+        },
+        "detectorsEnabled": {
+          "type": "object",
+          "description": "Per-category enable/disable overrides.",
+          "properties": {
+            "IDENTITY_GOV_IN": { "type": "boolean" },
+            "PAYMENT_CARD": { "type": "boolean" },
+            "PAYMENT_UPI": { "type": "boolean" },
+            "PAYMENT_BANK": { "type": "boolean" },
+            "PERSONAL_CONTACT": { "type": "boolean" },
+            "AUTH_SECRET": { "type": "boolean" },
+            "CUSTOM": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "domainPolicies": {
+      "type": "object",
+      "description": "Managed domain policy lists (precedence: excluded > trusted > stricter).",
+      "properties": {
+        "trusted": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "excluded": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "stricter": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "customDetectors": {
+      "type": "array",
+      "description": "Enterprise-managed custom regex detector rules.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "category": {
+            "type": "string",
+            "enum": [
+              "IDENTITY_GOV_IN",
+              "PAYMENT_CARD",
+              "PAYMENT_UPI",
+              "PAYMENT_BANK",
+              "PERSONAL_CONTACT",
+              "AUTH_SECRET",
+              "CUSTOM"
+            ]
+          },
+          "region": {
+            "type": "string",
+            "enum": ["IN", "GLOBAL", "US", "UK", "EU"]
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["low", "medium", "high"]
+          },
+          "pattern": { "type": "string" },
+          "flags": {
+            "type": "string",
+            "enum": ["", "i", "m", "im"]
+          },
+          "requireContext": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "luhnValidate": { "type": "boolean" },
+          "enabled": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

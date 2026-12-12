@@ -103,6 +103,17 @@ describe('AadhaarDetector — rejection cases', () => {
     expect(results).toHaveLength(0);
   });
 
+  it('rejects a valid 12-digit Aadhaar embedded inside a 16-digit separated number (2345 6789 0124 5678)', () => {
+    const embedded = `${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)} 5678`;
+    expect(DETECTOR.detect(makeRaw(embedded), buildCtx({ labelText: 'aadhaar' }))).toHaveLength(0);
+    expect(
+      DETECTOR.detect(makeRaw(`${V1.slice(0, 4)}-${V1.slice(4, 8)}-${V1.slice(8)}-5678`), buildCtx()),
+    ).toHaveLength(0);
+    expect(
+      DETECTOR.detect(makeRaw(`9876 ${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)}`), buildCtx()),
+    ).toHaveLength(0);
+  });
+
   it('returns no results for empty string', () => {
     expect(DETECTOR.detect(makeRaw(''), buildCtx())).toHaveLength(0);
   });

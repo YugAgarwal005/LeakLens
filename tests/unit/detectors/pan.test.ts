@@ -69,4 +69,16 @@ describe('PANDetector', () => {
     expect(r).toHaveLength(1);
     expect(r[0]?.confidence).toBe('high');
   });
+
+  it('rejects invalid 4th taxpayer character (ABCDE1234F) and all-zero sequence (ABCPE0000F)', () => {
+    expect(D.detect(raw('ABCDE1234F'), ctx())).toHaveLength(0);
+    expect(D.detect(raw('ABCPE0000F'), ctx())).toHaveLength(0);
+    expect(D.detect(raw('abcde1234f'), ctx({ labelText: 'pan' }))).toHaveLength(0);
+  });
+
+  it('detects lowercase PAN inside longer text via uppercase normalisation', () => {
+    const r = D.detect(raw('Please verify pan abcpf1234a before filing'), ctx());
+    expect(r).toHaveLength(1);
+    expect(r[0]?.maskedPreview).toBe('ABCPFXXXXA');
+  });
 });

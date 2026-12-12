@@ -3,8 +3,8 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { StorageSchema } from '../../../src/core/types/index.js';
-import { DEFAULT_STORAGE } from '../../../src/core/storage/schema.js';
-import { CustomDetectorRuleSchema } from '../../../src/core/storage/schema.js';
+import { DEFAULT_STORAGE, CustomDetectorRuleSchema } from '../../../src/core/storage/schema.js';
+import { StorageManager } from '../../../src/core/storage/StorageManager.js';
 
 // ---------------------------------------------------------------------------
 // Schema validation tests (using Zod validators directly)
@@ -125,5 +125,114 @@ describe('DEFAULT_STORAGE', () => {
 
   it('has no custom detectors by default', () => {
     expect(DEFAULT_STORAGE.customDetectors).toHaveLength(0);
+  });
+});
+
+describe('StorageManager — selective recovery and backup', () => {
+  const validRule = {
+    id: 'emp-id-v1',
+    name: 'Employee ID',
+    category: 'CUSTOM' as const,
+    region: 'GLOBAL' as const,
+    severity: 'medium' as const,
+    pattern: 'EMP-[0-9]{6}',
+    flags: '' as const,
+    requireContext: [],
+    luhnValidate: false,
+    enabled: true,
+  };
+
+  let localStore: Record<string, unknown>;
+  let managedStore: Record<string, unknown>;
+  let clearSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    localStore = {};
+    managedStore = {};
+    clearSpy = vi.fn(async () => {
+      localStore = {};
+    });
+
+    (globalThis as unknown as { browser: unknown }).browser = {
+      runtime: { id: 'test-ext-id' },
+      storage: {
+        local: {
+          get: vi.fn(async () => ({ ...localStore })),
+          set: vi.fn(async (patch: Record<string, unknown>) => {
+            localStore = { ...localStore, ...patch };
+          }),
+          clear: clearSpy,
+        },
+        managed: {
+          get: vi.fn(async () => ({ ...managedStore })),
+        },
+      },
+    };
+    StorageManager.getInstance().invalidateCache();
+  });
+
+  it('drops only invalid domain/rule entries on load while preserving valid data and saving a backup', async () => {
+    localStore = {
+      schemaVersion: 1,
+      settings: {
+        enabled: true,
+        badgeEnabled: false,
+        detectorsEnabled: {
+          IDENTITY_GOV_IN: false,
+          PAYMENT_CARD: true,
+          PAYMENT_UPI: true,
+          PAYMENT_BANK: true,
+          PERSONAL_CONTACT: true,
+          AUTH_SECRET: true,
+          CUSTOM: true,
+        },
+      },
+      domainPolicies: {
+        trusted: ['bank.example.com', 'not a valid domain!!'],
+        excluded: ['internal.example.org'],
+        stricter: ['-bad-leading-hyphen.com', 'strict.example.com'],
+      },
+      customDetectors: [
+        validRule,
+        { ...validRule, id: 'bad-rule', pattern: '.*' }, // empty-match pattern fails validation
+      ],
+    };
+
+    const loaded = await StorageManager.getInstance().load();
+
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(loaded.settings.badgeEnabled).toBe(false);
+    expect(loaded.settings.detectorsEnabled.IDENTITY_GOV_IN).toBe(false);
+    expect(loaded.domainPolicies.trusted).toEqual(['bank.example.com']);
+    expect(loaded.domainPolicies.excluded).toEqual(['internal.example.org']);
+    expect(loaded.domainPolicies.stricter).toEqual(['strict.example.com']);
+    expect(loaded.customDetectors).toHaveLength(1);
+    expect(loaded.customDetectors[0]?.id).toBe('emp-id-v1');
+
+    const backup = localStore['leaklens_storage_backup'] as { raw?: Record<string, unknown> } | undefined;
+    expect(backup).toBeDefined();
+    expect((backup?.raw?.['customDetectors'] as unknown[])?.length).toBe(2);
+
+    // Subsequent load should stay clean without wiping preserved data or backup
+    StorageManager.getInstance().invalidateCache();
+    const reloaded = await StorageManager.getInstance().load();
+    expect(reloaded.domainPolicies.trusted).toEqual(['bank.example.com']);
+    expect(reloaded.customDetectors).toHaveLength(1);
+    expect(localStore['leaklens_storage_backup']).toBeDefined();
+  });
+
+  it('drops invalid entries from managed storage without wiping valid local data', async () => {
+    localStore = {
+      schemaVersion: 1,
+      domainPolicies: { trusted: ['local.example.com'], excluded: [], stricter: [] },
+      customDetectors: [],
+    };
+    managedStore = {
+      domainPolicies: { excluded: ['bad domain!!', 'corp-blocked.example.com'] },
+    };
+
+    const loaded = await StorageManager.getInstance().load();
+    expect(loaded.domainPolicies.excluded).toEqual(['corp-blocked.example.com']);
+    expect(loaded.domainPolicies.trusted).toEqual(['local.example.com']);
   });
 });

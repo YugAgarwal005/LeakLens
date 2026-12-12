@@ -13,10 +13,11 @@
 //             unionbank, utbi, waaxis, yapl, yesbank, yesb
 
 import type { Detector } from '../Detector.js';
+import { matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 // Authoritative list of VPA suffixes (NPCI registered PSPs)
-const UPI_PSP_SUFFIXES = [
+export const UPI_PSP_SUFFIXES = [
   'okaxis', 'okhdfcbank', 'okicici', 'oksbi', 'upi', 'paytm',
   'ybl', 'ibl', 'apl', 'axl', 'barodampay', 'cnrb', 'csbpay',
   'dbs', 'dlb', 'ezeepay', 'fbl', 'federal', 'finobank', 'hdfcbank',
@@ -26,7 +27,11 @@ const UPI_PSP_SUFFIXES = [
   'utbi', 'waaxis', 'yapl', 'yesbank', 'yesb', 'axisbank',
   'equitas', 'airtel', 'airtelpaymentsbank', 'juspay', 'gpay',
   'iciciprulife', 'allbank', 'andb', 'aubank',
-];
+  'ptaxis', 'pthdfc', 'ptsbi', 'ptyes', 'pz',
+  'sib', 'yespay', 'shriramhdfcbank', 'uboi', 'unionbankofindia',
+] as const;
+
+export const UPI_PSP_COUNT = UPI_PSP_SUFFIXES.length;
 
 // Build regex: handle@(known_psps) — avoid matching email addresses like user@icici.com
 const PSP_PATTERN = UPI_PSP_SUFFIXES.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
@@ -41,6 +46,7 @@ const UPI_PHONE_REGEX = /\b([6-9]\d{9}@[a-z]{2,20})\b(?!\.[a-zA-Z])/gi;
 
 const CONTEXT_HIGH = ['upi', 'vpa', 'virtual payment', 'bhim', 'gpay', 'paytm', 'phonepe'];
 const CONTEXT_MEDIUM = ['payment', 'pay', 'transfer', 'send money'];
+const CONTEXT_ALL = [...CONTEXT_HIGH, ...CONTEXT_MEDIUM];
 
 export class UPIDetector implements Detector {
   readonly id = 'upi-v1';
@@ -52,11 +58,14 @@ export class UPIDetector implements Detector {
   detect(value: RawFieldValue, context: FieldContext): DetectionResult[] {
     if (context.isPasswordField) return [];
     const text = value as string;
-    const contextText = this.contextText(context);
+    const contextSignals = matchContextKeywords(context, CONTEXT_ALL);
     const seen = new Set<string>();
     const results: DetectionResult[] = [];
 
-    for (const regex of [UPI_REGEX, UPI_PHONE_REGEX]) {
+    for (const [isKnownHandle, regex] of [
+      [true, UPI_REGEX],
+      [false, UPI_PHONE_REGEX],
+    ] as const) {
       regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = regex.exec(text)) !== null) {
@@ -64,8 +73,9 @@ export class UPIDetector implements Detector {
         if (!upi || seen.has(upi)) continue;
         seen.add(upi);
 
-        const contextSignals = this.scoreContext(contextText);
-        const confidence: DetectionResult['confidence'] = contextSignals.length > 0 ? 'high' : 'medium';
+        // Known NPCI PSP handles score HIGH (even unlabelled, so they open the modal >= 31);
+        // unknown phone@handle matches stay MEDIUM (badge-only in unlabelled contexts).
+        const confidence: DetectionResult['confidence'] = isKnownHandle ? 'high' : 'medium';
 
         results.push({
           detectorId: this.id,
@@ -90,16 +100,5 @@ export class UPIDetector implements Detector {
       ? handle.slice(0, 2) + '•'.repeat(handle.length - 4) + handle.slice(-2)
       : '••••';
     return `${masked}${suffix}`;
-  }
-
-  private contextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete].join(' ').toLowerCase();
-  }
-
-  private scoreContext(text: string): string[] {
-    const s: string[] = [];
-    for (const c of CONTEXT_HIGH) if (text.includes(c)) s.push(c);
-    for (const c of CONTEXT_MEDIUM) if (text.includes(c)) s.push(c);
-    return s;
   }
 }

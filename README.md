@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue?logo=typescript)](tsconfig.json)
 [![WXT Framework](https://img.shields.io/badge/Framework-WXT%200.21-orange?logo=vite)](https://wxt.dev)
-[![Tests](https://img.shields.io/badge/Tests-244%20Passing-brightgreen?logo=vitest)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-268%20Passing-brightgreen?logo=vitest)](tests/)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-purple)](wxt.config.ts)
 
 ---
@@ -16,27 +16,27 @@
 **LeakLens** is a client-side Data Loss Prevention (DLP) browser extension designed for individual consumers and security-conscious teams. It intercepts accidental disclosures when users type, paste, or prepare to submit confidential information into web forms, AI chat interfaces (like ChatGPT and Claude), search engines, and single-page applications.
 
 ### 🔒 100% Client-Side Privacy
-- **Zero Network Exfiltration**: No telemetry, no external AI calls, no analytics, no cloud backends.
-- **Strict Extension CSP**: Enforces `connect-src 'none'`, guaranteeing raw secrets never leave your device.
-- **Ephemeral Processing**: Keystrokes and values are processed purely in-memory and discarded immediately after local checksum analysis.
+- **Zero Network Exfiltration**: No telemetry, no external AI calls, no analytics, no remote requests in any extension script or content script.
+- **Extension Page CSP**: Enforces `connect-src 'none'; object-src 'none'; script-src 'self'` on extension pages (`popup`, `options`, `onboarding`). Content scripts run in web pages (outside extension-page CSP) and contain zero network APIs.
+- **Ephemeral Processing**: Field values are analyzed in-memory and never stored or logged; replay approvals use single-use, in-memory-only content fingerprints discarded immediately after replay or navigation.
 
 ---
 
 ## Key Features
 
-- **Algorithmic Verification (Zero False-Alarm Regex Spam)**:
-  - 🪪 **Aadhaar Numbers**: Validates 12-digit format and Dihedral Group D5 **Verhoeff Checksum**.
-  - 💳 **Credit & Debit Cards**: Validates major networks (Visa, MC, Amex, RuPay) using the **Luhn Algorithm (Mod 10)**.
-  - 🗂 **PAN Cards**: Validates 10-character structure and 4th-character taxpayer classification (`P`, `C`, `H`, etc.).
-  - 📱 **UPI IDs**: Verifies virtual payment addresses against official NPCI PSP provider handles (`@okaxis`, `@oksbi`, etc.).
-  - 🏦 **Bank IFSC & Accounts**: Validates 11-character RBI IFSC structure and account number sequences.
-  - 🔑 **API Keys & Secrets**: Detects 14+ known provider formats (GitHub PAT, Stripe, AWS, OpenAI, Google) + Shannon entropy calculation ($\ge 4.0$ bits/char).
-  - ⚙️ **Custom Rule Engine**: Build declarative regex rules with ReDoS protection (512-character cap) and optional Luhn check.
+- **Layered Algorithmic & Context Verification**:
+  - 🪪 **Aadhaar Numbers**: Validates 12-digit standalone format (ignoring longer card-length sequences) and Dihedral Group D5 **Verhoeff Checksum**.
+  - 💳 **Credit & Debit Cards**: Checks **Luhn Algorithm (Mod 10)** alongside network BIN prefixes and lengths (Visa `4` len 13/16/19, Mastercard `51–55`/`2221–2720` len 16, Amex `34/37` len 15, plus Discover, RuPay, Maestro, JCB, Diners, UnionPay).
+  - 🗂 **PAN Cards**: Validates `[A-Z]{3}[ABCFGHJLPT][A-Z](?!0000)\d{4}[A-Z]` structure (valid 4th-char taxpayer types, non-`0000` digits) with whole-word camelCase/separator context matching.
+  - 📱 **UPI IDs**: Verifies virtual payment addresses against 66 registered NPCI PSP provider handles (`@okaxis`, `@oksbi`, `@ptaxis`, etc.) plus mobile `@handle` patterns.
+  - 🏦 **Bank IFSC & Accounts**: Validates 11-character RBI IFSC codes and 9–18 digit bank accounts; IFSC alone shows a subtle badge unless paired with an account number or account context.
+  - 🔑 **API Keys & Secrets**: Detects 15 known provider formats (GitHub classic & fine-grained PATs, AWS `AKIA`/`ASIA` + context-gated AWS Secrets, Stripe, OpenAI, Google, Twilio, Slack, SendGrid, JWT, PEM keys, npm, Bearer) + Shannon entropy calculation ($\ge 3.5$ bits/char) in secret contexts.
+  - ⚙️ **Custom Rule Engine**: Build declarative regex rules with a 500-character length cap (shared across schema, UI, and detector), empty-match rejection, `i`/`m` flag allowlist, match count cap (`10`), and optional Luhn check *(note: a pattern length cap alone does not prevent backtracking ReDoS on nested quantifiers)*.
 - **Two-Phase Warning Flow**:
-  1. *Typing Phase*: Non-blocking, high-contrast floating pill (`🛡 ⚠ Aadhaar`) anchored to viewport coordinates.
-  2. *Submission Phase*: Full modal block on `Enter` key presses or `<form submit>` events.
-- **CSP-Immune Shadow DOM Modal**:
-  - Rendered inside an isolated `ShadowRoot`, completely bypassing restrictive host-page `frame-src 'self'` Content-Security-Policies that break `iframe`-based extensions on sites like ChatGPT and GitHub.
+  1. *Typing Phase*: Non-blocking floating pill (`🛡 ⚠ Aadhaar`) anchored to viewport coordinates.
+  2. *Submission Phase*: Full modal block on `Enter` key presses, Send/Submit button `click`s, or `<form submit>` events, with single-use exact-content replay approval.
+- **CSP-Immune Closed Shadow DOM Modal**:
+  - Rendered inside an isolated `mode: 'closed'` `ShadowRoot`, preventing host-page CSS leakage, page script DOM tampering (`host.shadowRoot === null`), and `frame-src 'self'` CSP blocks.
 - **SPA & Dynamic Form Support**:
   - Intercepts both native form submissions and JavaScript `keydown` submissions across React, Vue, Next.js, and Angular applications.
 - **Granular Domain Policies**:
@@ -50,7 +50,7 @@
 
 ```bash
 # Clone repository
-git clone https://github.com/your-username/LeakLens.git
+git clone https://github.com/YugAgarwal005/LeakLens.git
 cd LeakLens
 
 # Install dependencies
@@ -90,7 +90,7 @@ Navigate to **`http://localhost:8080/demo.html`** in your browser, or test direc
 |---|---|---|
 | **Aadhaar Number** | `2345 6789 0124` | Passes strict UIDAI 12-digit format and Verhoeff check digit (`4`). |
 | **Credit Card** | `5555 5555 5555 4444` | Valid Mastercard prefix, passes Luhn Mod-10 checksum. |
-| **PAN Card** | `ABCPC1234A` | 5 letters + 4 digits + 1 letter; `C` (Company) taxpayer classification. |
+| **PAN Card** | `ABCPC1234A` | 5 letters + 4 digits + 1 letter; `P` (4th char = Individual) taxpayer classification. |
 | **UPI ID** | `rahul.kumar@okaxis` | NPCI Axis/GPay Virtual Payment Address handle. |
 | **IFSC Code** | `SBIN0001234` | Valid SBI IFSC routing syntax. |
 | **GitHub Token** | `ghp_1234567890abcdefghijklmnopqrstuvwxyzAB` | 40-character official Personal Access Token pattern. |
@@ -112,22 +112,22 @@ LeakLens/
 │   ├── content.ts              # Content script DOM injector
 │   ├── onboarding/             # First-install welcome & setup page (React)
 │   ├── options/                # Comprehensive settings & policy UI (React)
-│   ├── popup/                  # Quick action toolbar popup (React)
-│   └── warning/                # Warning dialog views
+│   └── popup/                  # Quick action toolbar popup (React)
 ├── public/                     # Static assets bundled into extension root
-│   └── icons/                  # 16px, 32px, 48px, 128px PNG icons
+│   ├── icons/                  # 16px, 32px, 48px, 128px PNG icons
+│   └── managed_schema.json     # Chrome enterprise storage.managed policy schema
 ├── src/
-│   ├── background/             # Session counters, approval tracker, message bus
-│   ├── content/                # DOM observer, Shadow DOM modal, floating badges
+│   ├── background/             # In-memory session counters & message bus
+│   ├── content/                # DOM observer, closed Shadow DOM modal, floating badges
 │   └── core/                   # Pure business logic (framework-agnostic)
-│       ├── detection/          # Detectors registry and 9 built-in detectors
+│       ├── detection/          # Detector registry, whole-word matcher, and 10 detectors
 │       │   ├── algorithms/     # Luhn & Verhoeff mathematical implementations
-│       │   └── detectors/      # Aadhaar, PAN, Card, UPI, Bank, APIKey, etc.
+│       │   └── detectors/      # Aadhaar, PAN, Card, UPI, Bank, APIKey, Contact, Password & Custom
 │       ├── policy/             # Per-domain policy resolution
 │       ├── risk/               # Risk assessment and multi-factor scoring
-│       ├── storage/            # Type-safe Zod schema and chrome.storage wrapper
+│       ├── storage/            # Type-safe Zod schema, selective recovery, and chrome.storage wrapper
 │       └── types/              # Branded types & interface definitions
-├── tests/                      # Vitest unit & DOM test suite (244 tests)
+├── tests/                      # Vitest unit & DOM test suite (268 tests across 17 files)
 │   └── unit/                   # Tests for algorithms, detectors, risk, and storage
 ├── demo.html                   # Local test page with pre-built form scenarios
 ├── package.json
@@ -142,7 +142,7 @@ LeakLens/
 LeakLens maintains 100% test pass rates across all algorithmic validators and detector suites:
 
 ```bash
-# Run complete test suite (244 tests)
+# Run complete test suite (268 tests across 17 files)
 npm test
 
 # Run tests in watch mode
@@ -154,6 +154,9 @@ npm run test:coverage
 # TypeScript strict type checking
 npm run typecheck
 
+# ESLint security & code quality checks
+npm run lint
+
 # Code formatting
 npm run format
 ```
@@ -163,18 +166,19 @@ npm run format
 ## Architecture Summary
 
 ```
-Webpage DOM                     Content Script                       Service Worker
+Webpage DOM                     Content Script (Isolated)          Service Worker
 ┌──────────────┐   Typing    ┌──────────────────┐    Metrics Only   ┌─────────────────┐
 │ Input / Form │ ──────────> │ DetectionEngine  │ ────────────────> │ SessionCounter  │
-│              │             │  ├─ Verhoeff/Luhn│                   │  (In-Memory)    │
+│              │             │  ├─ Verhoeff/Luhn│                   │  (Session Mem)  │
 │              │ <────────── │  └─ Context Scorer                   └─────────────────┘
-│              │   Floating  └──────────────────┘                            ▲
-│              │     Badge            │ Enter / Submit                       │
-│              │                      ▼ Interception                         │
-│              │             ┌──────────────────┐    Decision Query          │
-│ Interception │ <────────── │ ModalController  │ ───────────────────────────┘
-│ Modal        │   ShadowDOM │ (100% CSP-Immune)│    (Single-action approval)
-└──────────────┘             └──────────────────┘
+│              │   Floating  └──────────────────┘
+│              │     Badge            │ Enter / Click / Submit
+│              │                      ▼ Interception
+│              │             ┌───────────────────────────┐
+│ Interception │ <────────── │ ModalController           │
+│ Modal        │ Closed DOM  │  └─ In-Memory Single-Use  │
+└──────────────┘             │     Fingerprint Replay    │
+                             └───────────────────────────┘
 ```
 
 For comprehensive deep dives into data flow, state machines, and threat models, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

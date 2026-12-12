@@ -287,6 +287,7 @@ function buildModalStyles(riskColor: string): string {
 
 export class ModalController {
   private hostElement: HTMLElement | null = null;
+  private shadowRootRef: ShadowRoot | null = null;
   private currentResolve: ((_decision: 'proceed' | 'cancel') => void) | null = null;
   private keydownListener: ((_e: KeyboardEvent) => void) | null = null;
   private timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -295,6 +296,14 @@ export class ModalController {
   /** Whether a warning modal is currently visible. */
   get isOpen(): boolean {
     return this.hostElement !== null && this.hostElement.isConnected;
+  }
+
+  /**
+   * Returns the closed ShadowRoot instance for extension/test inspection inside
+   * the isolated world. Never exposed on DOM elements (`hostElement.shadowRoot === null`).
+   */
+  getContentRoot(): ShadowRoot | null {
+    return this.isOpen ? this.shadowRootRef : null;
   }
 
   /**
@@ -356,8 +365,9 @@ export class ModalController {
     host.style.inset = '0';
     host.style.pointerEvents = 'auto';
 
-    const shadow = host.attachShadow({ mode: 'open' });
+    const shadow = host.attachShadow({ mode: 'closed' });
     this.hostElement = host;
+    this.shadowRootRef = shadow;
 
     const riskColor =
       assessment.riskLevel === 'high'
@@ -507,5 +517,6 @@ export class ModalController {
       this.hostElement.remove();
       this.hostElement = null;
     }
+    this.shadowRootRef = null;
   }
 }

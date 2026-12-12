@@ -13,10 +13,7 @@ import type {
   ExtensionMessage,
   MsgWarningDetected,
   MsgGetDomainPolicy,
-  MsgCheckApproval,
-  MsgRecordApproval,
 } from '../core/types/index.js';
-import type { ApprovalTracker } from './ApprovalTracker.js';
 import type { SessionCounter } from './SessionCounter.js';
 import type { PolicyManager } from '../core/policy/PolicyManager.js';
 import { StorageManager } from '../core/storage/StorageManager.js';
@@ -27,17 +24,14 @@ export interface MessageSender {
 }
 
 export class MessageRouter {
-  private approvalTracker: ApprovalTracker;
   private sessionCounter: SessionCounter;
   private policyManager: PolicyManager;
   private storageManager: StorageManager;
 
   constructor(
-    approvalTracker: ApprovalTracker,
     sessionCounter: SessionCounter,
     policyManager: PolicyManager,
   ) {
-    this.approvalTracker = approvalTracker;
     this.sessionCounter = sessionCounter;
     this.policyManager = policyManager;
     this.storageManager = StorageManager.getInstance();
@@ -71,17 +65,14 @@ export class MessageRouter {
       case 'LEAKLENS_GET_DOMAIN_POLICY': {
         return this.handleGetDomainPolicy(msg as MsgGetDomainPolicy);
       }
-      case 'LEAKLENS_CHECK_APPROVAL': {
-        return this.handleCheckApproval(msg as MsgCheckApproval, sender);
-      }
-      case 'LEAKLENS_RECORD_APPROVAL': {
-        return this.handleRecordApproval(msg as MsgRecordApproval, sender);
-      }
       case 'LEAKLENS_GET_SESSION_COUNTS': {
         return this.handleGetSessionCounts();
       }
       case 'LEAKLENS_GET_SETTINGS': {
         return this.handleGetSettings();
+      }
+      case 'LEAKLENS_GET_CUSTOM_DETECTORS': {
+        return this.handleGetCustomDetectors();
       }
       default: {
         // Unknown message type — silently drop
@@ -103,30 +94,6 @@ export class MessageRouter {
     };
   }
 
-  private handleCheckApproval(
-    msg: MsgCheckApproval,
-    sender: MessageSender,
-  ): unknown {
-    // Use the tab ID from the verified sender, not from the message payload
-    // (prevents a content script from checking/using another tab's approval)
-    const tabId = sender.tab?.id;
-    if (tabId === undefined) {
-      return { type: 'LEAKLENS_APPROVAL_RESPONSE' as const, approved: false };
-    }
-    const approved = this.approvalTracker.isApproved(tabId, msg.actionId);
-    return { type: 'LEAKLENS_APPROVAL_RESPONSE' as const, approved };
-  }
-
-  private handleRecordApproval(
-    msg: MsgRecordApproval,
-    sender: MessageSender,
-  ): void {
-    const tabId = sender.tab?.id;
-    if (tabId === undefined) return;
-    // Use tabId from verified sender, not from message
-    this.approvalTracker.record(tabId, msg.actionId);
-  }
-
   private handleGetSessionCounts(): unknown {
     return {
       type: 'LEAKLENS_SESSION_COUNTS_RESPONSE' as const,
@@ -139,6 +106,11 @@ export class MessageRouter {
     const schema = await this.storageManager.get();
     return schema?.settings ?? {};
   }
+
+  private async handleGetCustomDetectors(): Promise<unknown> {
+    const schema = await this.storageManager.load();
+    return { customDetectors: schema?.customDetectors ?? [] };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -149,12 +121,10 @@ const VALID_MESSAGE_TYPES = new Set([
   'LEAKLENS_WARNING_DETECTED',
   'LEAKLENS_GET_DOMAIN_POLICY',
   'LEAKLENS_DOMAIN_POLICY_RESPONSE',
-  'LEAKLENS_CHECK_APPROVAL',
-  'LEAKLENS_APPROVAL_RESPONSE',
-  'LEAKLENS_RECORD_APPROVAL',
   'LEAKLENS_GET_SESSION_COUNTS',
   'LEAKLENS_SESSION_COUNTS_RESPONSE',
   'LEAKLENS_GET_SETTINGS',
+  'LEAKLENS_GET_CUSTOM_DETECTORS',
 ]);
 
 function isValidMessage(message: unknown): boolean {

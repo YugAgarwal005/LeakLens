@@ -1,7 +1,6 @@
 // LeakLens — MessageRouter, SessionCounter, PolicyManager & StorageManager Unit Tests
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ApprovalTracker } from '../../../src/background/ApprovalTracker.js';
 import { SessionCounter } from '../../../src/background/SessionCounter.js';
 import { MessageRouter } from '../../../src/background/MessageRouter.js';
 import { PolicyManager } from '../../../src/core/policy/PolicyManager.js';
@@ -91,11 +90,10 @@ describe('StorageManager + PolicyManager + MessageRouter', () => {
     expect(await policyMgr.resolve('https://google.com')).toBe('excluded');
   });
 
-  it('MessageRouter validates sender and updates SessionCounter + ApprovalTracker', async () => {
-    const tracker = new ApprovalTracker();
+  it('MessageRouter validates sender, updates SessionCounter, and ignores deprecated approval messages', async () => {
     const counter = new SessionCounter();
     const policyMgr = new PolicyManager(StorageManager.getInstance());
-    const router = new MessageRouter(tracker, counter, policyMgr);
+    const router = new MessageRouter(counter, policyMgr);
 
     // Untrusted extension sender rejected
     const bad = await router.handle(
@@ -123,21 +121,45 @@ describe('StorageManager + PolicyManager + MessageRouter', () => {
     expect(countsRes.total).toBe(1);
     expect(countsRes.counts['IDENTITY_GOV_IN']).toBe(1);
 
-    // Record and verify approval scoped to sender.tab.id
-    await router.handle(
+    // Deprecated background approval messages must be ignored after single-use in-memory transition
+    const legacyRecord = await router.handle(
       { type: 'LEAKLENS_RECORD_APPROVAL', tabId: -1, actionId: 'https://example.com|q' },
       { id: 'test-ext-id', tab: { id: 42 } },
     );
-    const check42 = (await router.handle(
+    const legacyCheck = await router.handle(
       { type: 'LEAKLENS_CHECK_APPROVAL', tabId: -1, actionId: 'https://example.com|q' },
       { id: 'test-ext-id', tab: { id: 42 } },
-    )) as { approved: boolean };
-    const check99 = (await router.handle(
-      { type: 'LEAKLENS_CHECK_APPROVAL', tabId: -1, actionId: 'https://example.com|q' },
-      { id: 'test-ext-id', tab: { id: 99 } },
-    )) as { approved: boolean };
+    );
+    expect(legacyRecord).toBeUndefined();
+    expect(legacyCheck).toBeUndefined();
+  });
 
-    expect(check42.approved).toBe(true);
-    expect(check99.approved).toBe(false);
+  it('serves customDetectors overlaid with storage.managed via LEAKLENS_GET_CUSTOM_DETECTORS', async () => {
+    const managedRule = {
+      id: 'corp-emp-id',
+      name: 'Corp Emp ID',
+      category: 'CUSTOM',
+      region: 'IN',
+      severity: 'high',
+      pattern: 'CORP-[0-9]{6}',
+      flags: '',
+      requireContext: [],
+      luhnValidate: false,
+      enabled: true,
+    };
+    storeMock.setLocal({ schemaVersion: 1, customDetectors: [] });
+    storeMock.setManaged({ customDetectors: [managedRule] });
+
+    const counter = new SessionCounter();
+    const policyMgr = new PolicyManager(StorageManager.getInstance());
+    const router = new MessageRouter(counter, policyMgr);
+
+    const res = (await router.handle(
+      { type: 'LEAKLENS_GET_CUSTOM_DETECTORS' },
+      { id: 'test-ext-id', tab: { id: 1 } },
+    )) as { customDetectors?: Array<{ id: string }> } | undefined;
+
+    expect(res?.customDetectors).toHaveLength(1);
+    expect(res?.customDetectors?.[0]?.id).toBe('corp-emp-id');
   });
 });

@@ -12,8 +12,10 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_DOMAIN_POLICIES,
   DomainSchema,
+  MAX_CUSTOM_PATTERN_LENGTH,
 } from '../../src/core/storage/schema';
 import { StorageManager } from '../../src/core/storage/StorageManager';
+import { UPI_PSP_COUNT } from '../../src/core/detection/detectors/UPIDetector';
 import './Options.css';
 
 // ─────────────────────────────────────────────────────────
@@ -29,22 +31,48 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: 'rules',     label: 'Custom Rules', icon: '📝' },
 ];
 
-const DETECTOR_META: {
-  id: string;
+const CATEGORY_TOGGLES: {
   category: DataCategory;
   name: string;
   desc: string;
   regions: string;
 }[] = [
-  { id: 'aadhaar-v1',            category: 'IDENTITY_GOV_IN',  name: 'Aadhaar',            desc: '12-digit UID with Verhoeff checksum',                regions: 'India' },
-  { id: 'pan-v1',                category: 'IDENTITY_GOV_IN',  name: 'PAN Card',           desc: '10-character income tax identifier',                 regions: 'India' },
-  { id: 'card-v1',               category: 'PAYMENT_CARD',     name: 'Payment Cards',      desc: 'Visa, Mastercard, RuPay, Amex (Luhn validated)',     regions: 'Global' },
-  { id: 'upi-v1',                category: 'PAYMENT_UPI',      name: 'UPI ID',             desc: 'handle@psp VPA format (47 PSPs supported)',          regions: 'India' },
-  { id: 'bank-v1',               category: 'PAYMENT_BANK',     name: 'Bank Details',       desc: 'IFSC codes and bank account numbers',                regions: 'India' },
-  { id: 'apikey-v1',             category: 'AUTH_SECRET',      name: 'API Keys & Tokens',  desc: 'GitHub, AWS, Stripe, OpenAI, JWTs, PEM blocks',      regions: 'Global' },
-  { id: 'password-heuristic-v1', category: 'AUTH_SECRET',      name: 'Password Heuristic', desc: 'Complex strings in non-password fields',             regions: 'Global' },
-  { id: 'email-v1',              category: 'PERSONAL_CONTACT', name: 'Email Addresses',    desc: 'Emails in unexpected field contexts (low severity)', regions: 'Global' },
-  { id: 'phone-v1',              category: 'PERSONAL_CONTACT', name: 'Phone Numbers',      desc: 'Indian mobile + international (low severity)',       regions: 'Global' },
+  {
+    category: 'IDENTITY_GOV_IN',
+    name: 'Indian Government IDs',
+    desc: 'Covers Aadhaar (12-digit UID with Verhoeff checksum) and PAN cards (Income Tax identifier)',
+    regions: 'India',
+  },
+  {
+    category: 'PAYMENT_CARD',
+    name: 'Payment Cards',
+    desc: 'Covers Visa, Mastercard, RuPay, Amex, Discover, Maestro, JCB, Diners, and UnionPay (Luhn validated)',
+    regions: 'Global',
+  },
+  {
+    category: 'PAYMENT_UPI',
+    name: 'UPI IDs',
+    desc: `Covers registered VPA handles (${UPI_PSP_COUNT} PSPs supported) and mobile@handle UPI patterns`,
+    regions: 'India',
+  },
+  {
+    category: 'PAYMENT_BANK',
+    name: 'Bank Account & IFSC',
+    desc: 'Covers Indian bank account numbers (9–18 digits) and IFSC branch codes',
+    regions: 'India',
+  },
+  {
+    category: 'AUTH_SECRET',
+    name: 'Secrets & Passwords',
+    desc: 'Covers API keys & tokens (GitHub PAT/fine-grained, AWS AKIA/ASIA, Stripe, OpenAI, Google, Twilio, Slack, SendGrid, JWT, PEM private keys, npm, Bearer) and Password Heuristic in non-password fields',
+    regions: 'Global',
+  },
+  {
+    category: 'PERSONAL_CONTACT',
+    name: 'Personal Contact Info',
+    desc: 'Covers Email addresses and Indian/international Phone numbers entered in unexpected fields (low severity)',
+    regions: 'India · Global',
+  },
 ];
 
 const CATEGORY_COLORS: Record<DataCategory, string> = {
@@ -253,7 +281,9 @@ const EMPTY_RULE: Omit<CustomDetectorRule, 'id'> = {
 
 function validatePatternSafety(pattern: string): string | null {
   if (!pattern.trim()) return 'Pattern is required';
-  if (pattern.length > 500) return 'Pattern must not exceed 500 characters';
+  if (pattern.length > MAX_CUSTOM_PATTERN_LENGTH) {
+    return `Pattern must not exceed ${MAX_CUSTOM_PATTERN_LENGTH} characters`;
+  }
   try {
     // eslint-disable-next-line security/detect-non-literal-regexp -- User-entered regex tested safely in try/catch
     const re = new RegExp(pattern);
@@ -354,7 +384,7 @@ function CustomRuleForm({
           value={form.pattern}
           onChange={(e) => set('pattern', e.target.value)}
           placeholder="\b[A-Z]{2}\d{6}\b"
-          maxLength={500}
+          maxLength={MAX_CUSTOM_PATTERN_LENGTH}
         />
         {errors['pattern'] ? (
           <div className="field-error">{errors['pattern']}</div>
@@ -675,16 +705,16 @@ export default function OptionsApp() {
         {tab === 'detectors' && (
           <div className="settings-group">
             <div>
-              <div className="settings-group-title">Detection Rules</div>
+              <div className="settings-group-title">Detection Categories</div>
               <div className="settings-group-desc">
-                Enable or disable individual categories. Disabled detectors are skipped entirely — they do not affect performance.
+                Enable or disable detection by category. Each toggle controls every detector listed under it; disabled categories are skipped entirely.
               </div>
             </div>
             <div className="detector-grid">
-              {DETECTOR_META.map((d) => {
+              {CATEGORY_TOGGLES.map((d) => {
                 const isCatEnabled = settings.detectorsEnabled?.[d.category] !== false;
                 return (
-                  <div key={d.id} className="setting-row">
+                  <div key={d.category} className="setting-row">
                     <div className="setting-row-info" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span
                         style={{
@@ -707,7 +737,7 @@ export default function OptionsApp() {
                     </div>
                     <label className="toggle" aria-label={`Toggle ${d.name}`}>
                       <input
-                        id={`detector-toggle-${d.id}`}
+                        id={`detector-toggle-${d.category}`}
                         type="checkbox"
                         checked={isCatEnabled}
                         onChange={(e) => void updateDetectorEnabled(d.category, e.target.checked)}

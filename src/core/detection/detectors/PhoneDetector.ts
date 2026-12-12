@@ -16,6 +16,7 @@
 //   - The number overlaps with the field's other content (e.g., a zip code prefix)
 
 import type { Detector } from '../Detector.js';
+import { matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 /** Indian mobile: optional +91/0 prefix, then 10 digits starting 6–9 */
@@ -42,8 +43,7 @@ export class PhoneDetector implements Detector {
     if (SUPPRESS_AUTOCOMPLETE.some((s) => context.autocomplete.includes(s))) return [];
 
     const text = value as string;
-    const contextText = this.contextText(context);
-    const phoneContext = CONTEXT_HIGH.filter((s) => contextText.includes(s));
+    const phoneContext = matchContextKeywords(context, CONTEXT_HIGH);
 
     // Suppress if the field is labelled for phone
     if (phoneContext.length >= 2) return [];
@@ -97,9 +97,5 @@ export class PhoneDetector implements Detector {
     }
 
     return results;
-  }
-
-  private contextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete].join(' ').toLowerCase();
   }
 }

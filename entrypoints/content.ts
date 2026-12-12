@@ -108,15 +108,13 @@ export default defineContentScript({
       let customRules: CustomDetectorRule[] = [];
 
       try {
-        const [policyResponse, settingsResponse, stored] = await Promise.all([
+        const [policyResponse, settingsResponse, customResponse] = await Promise.all([
           browser.runtime.sendMessage({
             type: 'LEAKLENS_GET_DOMAIN_POLICY',
             origin: pageOrigin,
           }),
           browser.runtime.sendMessage({ type: 'LEAKLENS_GET_SETTINGS' }),
-          browser.storage.local.get('customDetectors') as Promise<{
-            customDetectors?: CustomDetectorRule[];
-          }>,
+          browser.runtime.sendMessage({ type: 'LEAKLENS_GET_CUSTOM_DETECTORS' }),
         ]);
 
         if (policyResponse && typeof policyResponse === 'object' && 'policyType' in policyResponse) {
@@ -125,7 +123,14 @@ export default defineContentScript({
         if (settingsResponse && typeof settingsResponse === 'object') {
           settings = settingsResponse as Partial<ExtensionSettings>;
         }
-        customRules = stored?.customDetectors ?? [];
+        if (
+          customResponse &&
+          typeof customResponse === 'object' &&
+          'customDetectors' in customResponse &&
+          Array.isArray((customResponse as { customDetectors: unknown }).customDetectors)
+        ) {
+          customRules = (customResponse as { customDetectors: CustomDetectorRule[] }).customDetectors;
+        }
       } catch {
         // Service worker starting or unavailable — use safe defaults
       }

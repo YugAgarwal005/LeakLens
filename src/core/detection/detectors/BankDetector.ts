@@ -13,7 +13,7 @@
 //   - Only flag account numbers when IFSC or strong context is nearby
 
 import type { Detector } from '../Detector.js';
-import { maskValue } from '../Detector.js';
+import { maskValue, matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 /** IFSC format: 4 alpha + '0' + 6 alphanumeric (case-insensitive) */
@@ -25,6 +25,10 @@ const ACCT_REGEX = /\b(\d{9,18})\b/g;
 const IFSC_CONTEXT = ['ifsc', 'ifsc code', 'bank code', 'branch code'];
 const ACCT_CONTEXT_HIGH = ['account number', 'account no', 'a/c number', 'a/c no', 'acct', 'bank account'];
 const ACCT_CONTEXT_MEDIUM = ['account', 'bank', 'neft', 'rtgs', 'imps', 'transfer'];
+const ACCOUNT_EVIDENCE_SIGNALS = [
+  ...ACCT_CONTEXT_HIGH,
+  'account', 'neft', 'rtgs', 'imps', 'transfer',
+];
 
 export class BankDetector implements Detector {
   readonly id = 'bank-v1';
@@ -36,33 +40,24 @@ export class BankDetector implements Detector {
   detect(value: RawFieldValue, context: FieldContext): DetectionResult[] {
     if (context.isPasswordField) return [];
     const text = value as string;
-    const contextText = this.contextText(context);
     const results: DetectionResult[] = [];
 
-    // ── IFSC Detection ──
+    const ifscMatches: string[] = [];
     IFSC_REGEX.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = IFSC_REGEX.exec(text)) !== null) {
-      const ifsc = match[1];
-      if (!ifsc) continue;
-      const contextSignals = IFSC_CONTEXT.filter((s) => contextText.includes(s));
-      // IFSC format is distinctive enough — medium confidence even without label
-      results.push({
-        detectorId: this.id,
-        category: this.category,
-        confidence: contextSignals.length > 0 ? 'high' : 'medium',
-        maskedPreview: `${ifsc.slice(0, 4).toUpperCase()}0XXXXXX`,
-        matchCount: 1,
-        contextSignals: [...contextSignals, 'IFSC'],
-      });
+      if (match[1]) ifscMatches.push(match[1]);
     }
 
-    // ── Account Number Detection ──
-    // Only fire if there's meaningful context — too many false positives otherwise
-    const acctSignalsHigh = ACCT_CONTEXT_HIGH.filter((s) => contextText.includes(s));
-    const acctSignalsMed = ACCT_CONTEXT_MEDIUM.filter((s) => contextText.includes(s));
+    const acctSignalsHigh = matchContextKeywords(context, ACCT_CONTEXT_HIGH);
+    const acctSignalsMed = matchContextKeywords(context, ACCT_CONTEXT_MEDIUM);
+    const hasAccountFieldContext = matchContextKeywords(context, ACCOUNT_EVIDENCE_SIGNALS).length > 0;
+    const hasIfsc = ifscMatches.length > 0;
 
-    if (acctSignalsHigh.length > 0 || acctSignalsMed.length > 0) {
+    // ── Account Number Detection ──
+    // Fire when field context suggests an account OR when paired with an IFSC code in text
+    const acctDetections: DetectionResult[] = [];
+    if (acctSignalsHigh.length > 0 || acctSignalsMed.length > 0 || hasIfsc) {
       ACCT_REGEX.lastIndex = 0;
       while ((match = ACCT_REGEX.exec(text)) !== null) {
         const acct = match[1];
@@ -72,21 +67,45 @@ export class BankDetector implements Detector {
         // Skip if it looks like a card number (Luhn would be checked by CardDetector)
         if (acct.length === 16) continue;
 
-        results.push({
+        acctDetections.push({
           detectorId: this.id,
           category: this.category,
           confidence: acctSignalsHigh.length > 0 ? 'high' : 'medium',
           maskedPreview: maskValue(acct),
           matchCount: 1,
-          contextSignals: [...acctSignalsHigh, ...acctSignalsMed],
+          contextSignals:
+            acctSignalsHigh.length > 0 || acctSignalsMed.length > 0
+              ? [...acctSignalsHigh, ...acctSignalsMed]
+              : ['ifsc-paired'],
         });
       }
     }
 
-    return results;
-  }
+    // ── IFSC Detection ──
+    // IFSC alone is a public branch code → LOW confidence (badge only, no modal).
+    // Upgrade when paired with an account number or account context.
+    const ifscContextSignals = matchContextKeywords(context, IFSC_CONTEXT);
+    const hasAccountEvidence = acctDetections.length > 0 || hasAccountFieldContext;
 
-  private contextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete].join(' ').toLowerCase();
+    for (const ifsc of ifscMatches) {
+      let confidence: DetectionResult['confidence'];
+      if (hasAccountEvidence) {
+        confidence = ifscContextSignals.length > 0 || acctSignalsHigh.length > 0 ? 'high' : 'medium';
+      } else {
+        confidence = 'low';
+      }
+
+      results.push({
+        detectorId: this.id,
+        category: this.category,
+        confidence,
+        maskedPreview: `${ifsc.slice(0, 4).toUpperCase()}0XXXXXX`,
+        matchCount: 1,
+        contextSignals: [...ifscContextSignals, 'IFSC'],
+      });
+    }
+
+    results.push(...acctDetections);
+    return results;
   }
 }

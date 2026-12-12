@@ -8,13 +8,13 @@
 // - The first digit of a valid Aadhaar must be 2–9 (UIDAI specification).
 
 import type { Detector } from '../Detector.js';
-import { maskValue } from '../Detector.js';
+import { maskValue, matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 import { verhoeffValidate } from '../algorithms/verhoeff.js';
 
-/** Matches 12-digit sequences (starting with 2-9) with optional single space, tab, or hyphen separator every 4 digits */
+/** Matches standalone 12-digit sequences (starting with 2-9) without matching inside longer separated digit runs */
 const AADHAAR_REGEX =
-  /\b([2-9]\d{3}[ \t-]?\d{4}[ \t-]?\d{4})\b/g;
+  /(?<!\d[ \t-]?)\b([2-9]\d{3}[ \t-]?\d{4}[ \t-]?\d{4})\b(?![ \t-]?\d)/g;
 
 /** First digit must be 2–9 per UIDAI specification */
 const VALID_FIRST_DIGIT = /^[2-9]/;
@@ -46,7 +46,10 @@ export class AadhaarDetector implements Detector {
 
     const results: DetectionResult[] = [];
     const text = value as string;
-    const contextText = this.buildContextText(context);
+    const contextSignals = matchContextKeywords(context, [
+      ...CONTEXT_SIGNALS_HIGH,
+      ...CONTEXT_SIGNALS_MEDIUM,
+    ]);
 
     // Find all 12-digit candidates
     let match: RegExpExecArray | null;
@@ -66,9 +69,6 @@ export class AadhaarDetector implements Detector {
 
       // Verhoeff checksum validation
       const checksumValid = verhoeffValidate(digits);
-
-      // Context scoring
-      const contextSignals = this.scoreContext(contextText);
 
       // Determine confidence
       let confidence: DetectionResult['confidence'];
@@ -95,22 +95,5 @@ export class AadhaarDetector implements Detector {
     }
 
     return results;
-  }
-
-  private buildContextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete]
-      .join(' ')
-      .toLowerCase();
-  }
-
-  private scoreContext(text: string): string[] {
-    const signals: string[] = [];
-    for (const signal of CONTEXT_SIGNALS_HIGH) {
-      if (text.includes(signal)) signals.push(signal);
-    }
-    for (const signal of CONTEXT_SIGNALS_MEDIUM) {
-      if (text.includes(signal)) signals.push(signal);
-    }
-    return signals;
   }
 }

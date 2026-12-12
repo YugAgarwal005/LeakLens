@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { UPIDetector } from '../../../src/core/detection/detectors/UPIDetector.js';
+import { RiskScorer } from '../../../src/core/risk/RiskScorer.js';
 import type { FieldContext, RawFieldValue } from '../../../src/core/types/index.js';
 
 const D = new UPIDetector();
@@ -45,10 +46,10 @@ describe('UPIDetector', () => {
     expect(r[0]?.confidence).toBe('high');
   });
 
-  it('fires medium confidence without context for known PSP', () => {
+  it('fires high confidence without context for known PSP (changed from medium in P0 #5)', () => {
     const r = D.detect(raw('john@okaxis'), ctx());
-    expect(r.length).toBeGreaterThanOrEqual(1);
-    if (r.length > 0) expect(r[0]?.confidence).toBe('medium');
+    expect(r).toHaveLength(1);
+    expect(r[0]?.confidence).toBe('high');
   });
 
   it('rejects an email-like address with unknown suffix', () => {
@@ -78,6 +79,37 @@ describe('UPIDetector', () => {
     if (r.length > 0) {
       expect(r[0]!.maskedPreview).toContain('@okaxis');
       expect(r[0]!.maskedPreview).not.toBe('johndoe123@okaxis');
+    }
+  });
+});
+
+describe('UPIDetector — unlabelled modal threshold', () => {
+  it('assigns high confidence to known PSP handles in unlabelled fields so RiskScorer opens the modal', () => {
+    const detections = D.detect(raw('john@okaxis'), ctx());
+    expect(detections).toHaveLength(1);
+    expect(detections[0]?.confidence).toBe('high');
+
+    const scorer = new RiskScorer();
+    const assessment = scorer.score(detections, ctx(), 'default', 'https://example.com', true);
+    expect(assessment.score).toBeGreaterThanOrEqual(31);
+    expect(assessment.shouldShowModal).toBe(true);
+  });
+
+  it('keeps unknown-handle phone@handle pattern at medium confidence', () => {
+    const detections = D.detect(raw('9876543210@unknownpsp'), ctx());
+    expect(detections).toHaveLength(1);
+    expect(detections[0]?.confidence).toBe('medium');
+  });
+
+  it('detects newly added NPCI PSP handles at high confidence', () => {
+    const handles = [
+      'ptaxis', 'pthdfc', 'ptsbi', 'ptyes', 'pz',
+      'sib', 'yespay', 'shriramhdfcbank', 'uboi', 'unionbankofindia',
+    ];
+    for (const handle of handles) {
+      const r = D.detect(raw(`user123@${handle}`), ctx());
+      expect(r, `Expected detection for @${handle}`).toHaveLength(1);
+      expect(r[0]?.confidence).toBe('high');
     }
   });
 });

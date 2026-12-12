@@ -7,13 +7,15 @@
 // 1. The regex is compiled once at construction time and reused.
 // 2. Only 'i' and 'm' flags are allowed — 'g' is managed internally.
 // 3. Optional Luhn validation is applied via the shared algorithm module.
-// 4. The pattern string length is capped at 512 chars to prevent catastrophic
-//    backtracking from user-supplied ReDoS patterns.
+// 4. Pattern length is capped at MAX_CUSTOM_PATTERN_LENGTH (500 chars) and
+//    empty-match patterns are rejected as input guards (note: length caps
+//    alone do not prevent catastrophic backtracking on ambiguous quantifiers).
 // 5. Construction throws if the pattern is invalid — the caller must catch.
 
 import type { Detector } from '../Detector.js';
-import { maskValue } from '../Detector.js';
+import { maskValue, matchContextKeywords } from '../Detector.js';
 import { luhnValidate } from '../algorithms/luhn.js';
+import { MAX_CUSTOM_PATTERN_LENGTH } from '../../storage/schema.js';
 import type {
   DetectionResult,
   FieldContext,
@@ -22,7 +24,6 @@ import type {
   Region,
 } from '../../types/index.js';
 
-const MAX_PATTERN_LENGTH = 512;
 const ALLOWED_FLAGS = /^[im]*$/;
 
 export class CustomRuleDetector implements Detector {
@@ -36,8 +37,8 @@ export class CustomRuleDetector implements Detector {
   private readonly rule: CustomDetectorRule;
 
   constructor(rule: CustomDetectorRule) {
-    if (rule.pattern.length > MAX_PATTERN_LENGTH) {
-      throw new Error(`Custom rule "${rule.name}": pattern exceeds max length of ${MAX_PATTERN_LENGTH}`);
+    if (rule.pattern.length > MAX_CUSTOM_PATTERN_LENGTH) {
+      throw new Error(`Custom rule "${rule.name}": pattern exceeds max length of ${MAX_CUSTOM_PATTERN_LENGTH}`);
     }
     if (!ALLOWED_FLAGS.test(rule.flags)) {
       throw new Error(`Custom rule "${rule.name}": only flags 'i' and 'm' are allowed`);
@@ -56,9 +57,6 @@ export class CustomRuleDetector implements Detector {
   detect(value: RawFieldValue, context: FieldContext): DetectionResult[] {
     if (context.isPasswordField && this.category !== 'AUTH_SECRET') return [];
     const text = value as string;
-    const contextText = [context.labelText, context.placeholder, context.fieldName, context.autocomplete]
-      .join(' ')
-      .toLowerCase();
 
     const results: DetectionResult[] = [];
     this.regex.lastIndex = 0;
@@ -77,7 +75,7 @@ export class CustomRuleDetector implements Detector {
       }
 
       // Context-driven confidence
-      const contextSignals = this.rule.requireContext.filter(kw => contextText.includes(kw.toLowerCase()));
+      const contextSignals = matchContextKeywords(context, this.rule.requireContext);
       let confidence: DetectionResult['confidence'];
       if (contextSignals.length > 0) {
         confidence = 'high';

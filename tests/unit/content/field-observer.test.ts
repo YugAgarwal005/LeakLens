@@ -130,13 +130,15 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     expect(modal.isOpen).toBe(true);
 
     const modalHost = document.getElementById('leaklens-modal-host');
-    expect(modalHost?.shadowRoot).not.toBeNull();
+    expect(modalHost?.shadowRoot).toBeNull();
+    const modalRoot = modal.getContentRoot();
+    expect(modalRoot).not.toBeNull();
     // Raw Aadhaar digits must never appear unmasked inside the modal
-    expect(modalHost?.shadowRoot?.textContent).not.toContain('234567890124');
-    expect(modalHost?.shadowRoot?.textContent).toContain('2345XXXX0124');
+    expect(modalRoot?.textContent).not.toContain('234567890124');
+    expect(modalRoot?.textContent).toContain('2345XXXX0124');
 
     // 4. Cancel keeps form unsubmitted
-    const cancelBtn = modalHost?.shadowRoot?.getElementById('leaklens-btn-cancel') as HTMLButtonElement;
+    const cancelBtn = modalRoot?.getElementById('leaklens-btn-cancel') as HTMLButtonElement;
     cancelBtn.click();
     await Promise.resolve();
     expect(modal.isOpen).toBe(false);
@@ -151,23 +153,23 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     input.dispatchEvent(enter2);
     expect(enter2.defaultPrevented).toBe(true);
 
-    const proceedBtn = document
-      .getElementById('leaklens-modal-host')
-      ?.shadowRoot?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
+    const proceedBtn = modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
     proceedBtn.click();
 
     await new Promise((r) => setTimeout(r, 80));
     expect(modal.isOpen).toBe(false);
     expect(jsSubmitCount).toBe(1);
 
-    // 6. Subsequent Enter within 5-minute approval window passes untouched
+    // 6. Subsequent Enter even with identical content warns again (single-use replay approval)
     const enter3 = new KeyboardEvent('keydown', {
       key: 'Enter',
       bubbles: true,
       cancelable: true,
     });
     input.dispatchEvent(enter3);
-    expect(enter3.defaultPrevented).toBe(false);
+    expect(enter3.defaultPrevented).toBe(true);
+    expect(modal.isOpen).toBe(true);
+    modal.dismiss('cancel');
   });
 
   it('intercepts Enter on ChatGPT-style contenteditable without <form> and replays Enter on Proceed', async () => {
@@ -206,14 +208,12 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     expect(spaMessagesSent).toBe(0);
 
     // Both Aadhaar and PAN from separate <p> nodes should appear in modal
-    const modalText = document.getElementById('leaklens-modal-host')?.shadowRoot?.textContent ?? '';
+    const modalText = modal.getContentRoot()?.textContent ?? '';
     expect(modalText).toContain('2345XXXX0124');
     expect(modalText).toContain('ABCPCXXXXA');
 
     // Click Proceed -> replays Enter -> SPA keydown handler fires
-    const proceedBtn = document
-      .getElementById('leaklens-modal-host')
-      ?.shadowRoot?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
+    const proceedBtn = modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
     proceedBtn.click();
 
     await new Promise((r) => setTimeout(r, 80));
@@ -251,9 +251,7 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     composer.dispatchEvent(enterEv);
     expect(modal.isOpen).toBe(true);
 
-    const proceedBtn = document
-      .getElementById('leaklens-modal-host')
-      ?.shadowRoot?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
+    const proceedBtn = modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
     proceedBtn.click();
 
     await new Promise((r) => setTimeout(r, 80));
@@ -333,7 +331,7 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     expect(submitEv.defaultPrevented).toBe(true);
     expect(modal.isOpen).toBe(true);
 
-    const text = document.getElementById('leaklens-modal-host')?.shadowRoot?.textContent ?? '';
+    const text = modal.getContentRoot()?.textContent ?? '';
     expect(text).toContain('2345XXXX0124');
     expect(text).toContain('ABCPCXXXXA');
   });
@@ -446,13 +444,200 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     });
 
     const host = document.getElementById('leaklens-modal-host')!;
+    expect(host.shadowRoot).toBeNull();
+    const modalRoot = modal.getContentRoot();
     // Ensure malicious HTML preview was rendered safely as textContent, NOT parsed as <img>
-    expect(host.shadowRoot?.querySelector('img')).toBeNull();
-    expect(host.shadowRoot?.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(modalRoot?.querySelector('img')).toBeNull();
+    expect(modalRoot?.textContent).toContain('<img src=x onerror=alert(1)>');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     const decision = await p;
     expect(decision).toBe('cancel');
     expect(modal.isOpen).toBe(false);
+  });
+
+  it('intercepts Send-button click next to a composer (including nested child icon) and replays click once on Proceed', async () => {
+    const { badge, modal, observer } = createPipeline();
+    activeObserver = observer;
+    activeBadge = badge;
+    activeModal = modal;
+    observer.start();
+
+    const wrap = document.createElement('div');
+    const composer = document.createElement('div');
+    composer.setAttribute('contenteditable', 'true');
+    composer.textContent = '234567890124';
+
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.setAttribute('data-testid', 'send-button');
+    const iconSpan = document.createElement('span');
+    iconSpan.textContent = 'Send';
+    sendBtn.appendChild(iconSpan);
+
+    let clickCount = 0;
+    sendBtn.addEventListener('click', () => {
+      clickCount++;
+    });
+
+    wrap.append(composer, sendBtn);
+    document.body.appendChild(wrap);
+
+    // 1. Clicking nested child inside Send button must be intercepted
+    const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+    iconSpan.dispatchEvent(clickEv);
+    expect(clickEv.defaultPrevented).toBe(true);
+    expect(modal.isOpen).toBe(true);
+    expect(clickCount).toBe(0);
+
+    // 2. Cancel must not replay click
+    const cancelBtn = modal.getContentRoot()?.getElementById('leaklens-btn-cancel') as HTMLButtonElement;
+    cancelBtn.click();
+    await Promise.resolve();
+    expect(modal.isOpen).toBe(false);
+    expect(clickCount).toBe(0);
+
+    // 3. Click again -> Proceed -> replays click once without reopening modal
+    sendBtn.click();
+    expect(modal.isOpen).toBe(true);
+    const proceedBtn = modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
+    proceedBtn.click();
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(modal.isOpen).toBe(false);
+    expect(clickCount).toBe(1);
+  });
+
+  it('clicking a type="submit" button inside <form> opens the modal once and submits cleanly on Proceed', async () => {
+    const { badge, modal, observer } = createPipeline();
+    activeObserver = observer;
+    activeBadge = badge;
+    activeModal = modal;
+    observer.start();
+
+    const showSpy = vi.spyOn(modal, 'show');
+    const form = document.createElement('form');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.name = 'pan';
+    input.value = 'ABCPC1234A';
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.textContent = 'Send';
+
+    let btnClickCount = 0;
+    let formSubmitCount = 0;
+    submitBtn.addEventListener('click', () => {
+      btnClickCount++;
+    });
+    form.addEventListener('submit', (e) => {
+      formSubmitCount++;
+      e.preventDefault();
+    });
+
+    form.append(input, submitBtn);
+    document.body.appendChild(form);
+
+    // Initial click must open modal once and block native submit
+    submitBtn.click();
+    expect(showSpy).toHaveBeenCalledTimes(1);
+    expect(modal.isOpen).toBe(true);
+    expect(btnClickCount).toBe(0);
+    expect(formSubmitCount).toBe(0);
+
+    // Proceed replays click once + fires form submit without reopening modal
+    const proceedBtn = modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement;
+    proceedBtn.click();
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(showSpy).toHaveBeenCalledTimes(1);
+    expect(modal.isOpen).toBe(false);
+    expect(btnClickCount).toBe(1);
+    expect(formSubmitCount).toBe(1);
+  });
+
+  it('single-use approval does NOT cover different data or a later submission, and aborts replay if content changes while modal is open', async () => {
+    const { badge, modal, observer } = createPipeline();
+    activeObserver = observer;
+    activeBadge = badge;
+    activeModal = modal;
+    observer.start();
+
+    const sendMsgMock = (globalThis as unknown as {
+      browser: { runtime: { sendMessage: ReturnType<typeof vi.fn> } };
+    }).browser.runtime.sendMessage;
+
+    const form = document.createElement('form');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.name = 'data';
+    input.value = '234567890124';
+    form.appendChild(input);
+    document.body.appendChild(form);
+
+    let submitCount = 0;
+    form.addEventListener('submit', (e) => {
+      submitCount++;
+      e.preventDefault();
+    });
+
+    // 1. Submit Aadhaar -> Proceed -> replayed once
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(modal.isOpen).toBe(true);
+    (modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(submitCount).toBe(1);
+
+    // Approval must stay in memory only — no LEAKLENS_RECORD_APPROVAL sent
+    expect(sendMsgMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'LEAKLENS_RECORD_APPROVAL' }),
+    );
+
+    // 2. Typing a DIFFERENT secret in the same box must open modal again
+    input.value = 'ABCPC1234A';
+    const sub2 = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(sub2);
+    expect(sub2.defaultPrevented).toBe(true);
+    expect(modal.isOpen).toBe(true);
+
+    // 3. Mutating the content while modal is open must abort replay on Proceed
+    input.value = '234567890124';
+    (modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(submitCount).toBe(1); // Mutated secret must NOT be submitted
+  });
+
+  it('ModalController uses a closed shadow root inaccessible from DOM element (P2 #19)', () => {
+    const { badge, modal, observer } = createPipeline();
+    activeObserver = observer;
+    activeBadge = badge;
+    activeModal = modal;
+
+    void modal.show({
+      riskLevel: 'high',
+      score: 70,
+      detections: [
+        {
+          detectorId: 'aadhaar-v1',
+          category: 'IDENTITY_GOV_IN',
+          confidence: 'high',
+          maskedPreview: '2345XXXX0124',
+          matchCount: 1,
+          contextSignals: ['aadhaar'],
+        },
+      ],
+      destinationOrigin: 'https://example.com',
+      shouldShowBadge: true,
+      shouldShowModal: true,
+    });
+
+    const host = document.getElementById('leaklens-modal-host');
+    expect(host).not.toBeNull();
+    // Closed shadow root must not be exposed on the host DOM element to page scripts
+    expect(host?.shadowRoot).toBeNull();
+    const internalRoot = modal.getContentRoot();
+    expect(internalRoot).toBeTruthy();
+    expect(internalRoot?.getElementById('leaklens-btn-proceed')).not.toBeNull();
   });
 });

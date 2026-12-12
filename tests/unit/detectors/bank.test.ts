@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { BankDetector } from '../../../src/core/detection/detectors/BankDetector.js';
+import { RiskScorer } from '../../../src/core/risk/RiskScorer.js';
 import type { FieldContext, RawFieldValue } from '../../../src/core/types/index.js';
 
 const D = new BankDetector();
@@ -34,14 +35,14 @@ describe('BankDetector — IFSC detection', () => {
     expect(D.detect(raw('SBI0001234'), ctx())).toHaveLength(0);
   });
 
-  it('gives high confidence IFSC with IFSC label', () => {
+  it('gives low confidence IFSC when IFSC label has no account context (changed in P1 #12)', () => {
     const r = D.detect(raw('SBIN0001234'), ctx({ labelText: 'ifsc code' }));
-    expect(r[0]?.confidence).toBe('high');
+    expect(r[0]?.confidence).toBe('low');
   });
 
-  it('gives medium confidence IFSC without label', () => {
+  it('gives low confidence IFSC without label (changed in P1 #12)', () => {
     const r = D.detect(raw('SBIN0001234'), ctx());
-    expect(r[0]?.confidence).toBe('medium');
+    expect(r[0]?.confidence).toBe('low');
   });
 
   it('masked preview shows bank code + 0XXXXXX', () => {
@@ -80,5 +81,31 @@ describe('BankDetector — account number detection', () => {
 
   it('suppresses on password field', () => {
     expect(D.detect(raw('SBIN0001234'), ctx({ isPasswordField: true }))).toHaveLength(0);
+  });
+});
+
+describe('BankDetector — IFSC alone vs account context', () => {
+  const SCORER = new RiskScorer();
+
+  it('IFSC alone (unlabelled or IFSC-labelled) shows badge only and does NOT open modal', () => {
+    for (const fieldCtx of [ctx(), ctx({ labelText: 'ifsc code' })]) {
+      const dets = D.detect(raw('SBIN0001234'), fieldCtx);
+      expect(dets).toHaveLength(1);
+      expect(dets[0]?.confidence).toBe('low');
+
+      const assessment = SCORER.score(dets, fieldCtx, 'default', 'https://example.com', true);
+      expect(assessment.shouldShowBadge).toBe(true);
+      expect(assessment.shouldShowModal).toBe(false);
+    }
+  });
+
+  it('IFSC paired with an account number or account context opens modal', () => {
+    const withAcctCtx = ctx({ labelText: 'bank account' });
+    const d1 = D.detect(raw('SBIN0001234'), withAcctCtx);
+    expect(SCORER.score(d1, withAcctCtx, 'default', 'https://example.com', true).shouldShowModal).toBe(true);
+
+    const unlabelledWithAcctNum = D.detect(raw('IFSC SBIN0001234 Account 12345678901'), ctx());
+    expect(unlabelledWithAcctNum.length).toBeGreaterThanOrEqual(2);
+    expect(SCORER.score(unlabelledWithAcctNum, ctx(), 'default', 'https://example.com', true).shouldShowModal).toBe(true);
   });
 });

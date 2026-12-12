@@ -20,12 +20,29 @@ import type {
 } from '../core/types/index.js';
 import { asRawFieldValue } from '../core/types/index.js';
 import type { DetectionEngine } from '../core/detection/DetectionEngine.js';
+import { normalizeContextText } from '../core/detection/Detector.js';
 import type { BadgeManager } from './BadgeManager.js';
 import type { ModalController } from './ModalController.js';
 
 type EditableElement = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
 
-const APPROVAL_TTL_MS = 5 * 60 * 1000;
+const SUBMIT_BUTTON_SELECTOR =
+  'button[type="submit"]:not([disabled]), button[data-testid*="send"]:not([disabled]), button[aria-label*="send" i]:not([disabled]), button[aria-label*="submit" i]:not([disabled]), button[aria-label*="search" i]:not([disabled])';
+
+interface PendingReplayApproval {
+  actionId: string;
+  fingerprint: string;
+  allowClick: boolean;
+  allowSubmit: boolean;
+}
+
+function updateHash(state: { h1: number; h2: number }, chunk: string): void {
+  for (let i = 0; i < chunk.length; i++) {
+    const code = chunk.charCodeAt(i);
+    state.h1 = Math.imul(state.h1 ^ code, 0x01000193) >>> 0;
+    state.h2 = Math.imul(state.h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+}
 
 const NON_TEXT_INPUT_TYPES = new Set([
   'hidden',
@@ -113,9 +130,10 @@ export class FieldObserver {
   private modalController: ModalController;
   private observer: MutationObserver | null = null;
   private _running = false;
-  private localApprovals = new Map<string, number>();
+  private pendingReplay: PendingReplayApproval | null = null;
   private bypassingForm: HTMLFormElement | null = null;
   private bypassingKeydownEl: EditableElement | null = null;
+  private bypassingClickButton: HTMLButtonElement | null = null;
   private pruneScheduled = false;
 
   /** Whether the observer is currently active. */
@@ -139,6 +157,7 @@ export class FieldObserver {
   setDomainPolicy(domainPolicy: DomainPolicyType): void {
     this.domainPolicy = domainPolicy;
     if (domainPolicy === 'excluded') {
+      this.pendingReplay = null;
       this.badgeManager.removeAll();
     }
   }
@@ -150,7 +169,11 @@ export class FieldObserver {
     document.addEventListener('input', this.handleInputEvent, { capture: true, passive: true });
     document.addEventListener('paste', this.handlePasteEvent, { capture: true, passive: true });
     document.addEventListener('keydown', this.handleKeyDownEvent, { capture: true });
+    document.addEventListener('click', this.handleClickEvent, { capture: true });
     document.addEventListener('submit', this.handleSubmit, { capture: true });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', this.handlePageHide);
+    }
 
     const root = document.body ?? document.documentElement;
     if (root && typeof MutationObserver !== 'undefined') {
@@ -175,13 +198,28 @@ export class FieldObserver {
     document.removeEventListener('input', this.handleInputEvent, { capture: true });
     document.removeEventListener('paste', this.handlePasteEvent, { capture: true });
     document.removeEventListener('keydown', this.handleKeyDownEvent, { capture: true });
+    document.removeEventListener('click', this.handleClickEvent, { capture: true });
     document.removeEventListener('submit', this.handleSubmit, { capture: true });
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this.handlePageHide);
+    }
 
+    this.pendingReplay = null;
+    this.bypassingForm = null;
+    this.bypassingKeydownEl = null;
+    this.bypassingClickButton = null;
     this.observer?.disconnect();
     this.observer = null;
     this.badgeManager.removeAll();
     this._running = false;
   }
+
+  private handlePageHide = (): void => {
+    this.pendingReplay = null;
+    this.bypassingForm = null;
+    this.bypassingKeydownEl = null;
+    this.bypassingClickButton = null;
+  };
 
   // ---------------------------------------------------------------------------
   // Delegated event handlers
@@ -216,7 +254,9 @@ export class FieldObserver {
 
     const form = el instanceof HTMLElement ? el.closest('form') : null;
     const actionId = this.computeActionId(form, el);
-    if (this.isLocallyApproved(actionId)) return;
+    const approvedFingerprint = form
+      ? this.computeFormFingerprint(form)
+      : this.computeElementsFingerprint([el]);
 
     // Inspect enclosing form if present so all fields in the form are evaluated together
     const { assessment } = form
@@ -236,13 +276,95 @@ export class FieldObserver {
 
     void this.modalController.show(assessment).then((decision) => {
       if (decision === 'proceed') {
-        this.recordApproval(actionId);
-        void this.replayEnterSubmit(el, form, ke.ctrlKey, ke.metaKey);
+        if (!this._running || !el.isConnected) return;
+        if (form && !form.isConnected) return;
+        const currentFingerprint = form
+          ? this.computeFormFingerprint(form)
+          : this.computeElementsFingerprint([el]);
+        if (currentFingerprint !== approvedFingerprint) {
+          return;
+        }
+        void this.replayEnterSubmit(el, form, ke.ctrlKey, ke.metaKey, actionId, approvedFingerprint);
       } else if (el.isConnected) {
         try {
           el.focus();
         } catch {
           // Ignore focus errors on unfocusable elements
+        }
+      }
+    });
+  };
+
+  private handleClickEvent = (e: Event): void => {
+    if (!this._running || this.modalController.isOpen) return;
+    if (e instanceof MouseEvent && e.button !== 0) return;
+
+    const btn = this.getSubmitButtonTarget(e);
+    if (!btn || btn.disabled) return;
+    if (this.bypassingClickButton === btn) return;
+
+    const form = btn.form ?? btn.closest('form');
+    const composers = form ? [] : this.findComposersForButton(btn);
+    if (!form && composers.length === 0) return;
+
+    const targetEl = composers[0] ?? null;
+    const actionId = this.computeActionId(form, targetEl);
+    const fingerprint = form
+      ? this.computeFormFingerprint(form)
+      : this.computeElementsFingerprint(composers);
+
+    if (
+      this.pendingReplay &&
+      this.pendingReplay.allowClick &&
+      this.pendingReplay.actionId === actionId &&
+      this.pendingReplay.fingerprint === fingerprint
+    ) {
+      this.pendingReplay.allowClick = false;
+      if (!this.pendingReplay.allowSubmit) {
+        this.pendingReplay = null;
+      }
+      return;
+    }
+
+    const { assessment, firstRiskyField } = form
+      ? this.analyzeForm(form)
+      : this.analyzeEditableElements(composers);
+
+    if (!assessment || !assessment.shouldShowModal) {
+      // Safe or below threshold — let click pass completely untouched
+      return;
+    }
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    const approvedFingerprint = fingerprint;
+    this.notifyWarningDetected(assessment);
+
+    void this.modalController.show(assessment).then((decision) => {
+      if (decision === 'proceed') {
+        if (!this._running || !btn.isConnected || btn.disabled) return;
+        if (form && !form.isConnected) return;
+
+        const liveComposers = form ? [] : this.findComposersForButton(btn);
+        if (!form && liveComposers.length === 0) return;
+
+        const currentFingerprint = form
+          ? this.computeFormFingerprint(form)
+          : this.computeElementsFingerprint(liveComposers);
+        if (currentFingerprint !== approvedFingerprint) {
+          return;
+        }
+
+        this.replayButtonClick(btn, form, actionId, approvedFingerprint);
+      } else {
+        const focusTarget = firstRiskyField ?? targetEl ?? btn;
+        if (focusTarget && focusTarget.isConnected) {
+          try {
+            focusTarget.focus();
+          } catch {
+            // Ignore focus error
+          }
         }
       }
     });
@@ -255,8 +377,21 @@ export class FieldObserver {
     if (!form) return;
 
     const actionId = this.computeActionId(form, null);
-    if (this.bypassingForm === form || this.isLocallyApproved(actionId)) {
-      // Explicitly approved or internal replay — let native/SPA submit proceed untouched
+    const fingerprint = this.computeFormFingerprint(form);
+
+    if (this.bypassingForm === form) {
+      // Internal post-approval replay — let native/SPA submit proceed untouched
+      return;
+    }
+
+    if (
+      this.pendingReplay &&
+      this.pendingReplay.allowSubmit &&
+      this.pendingReplay.actionId === actionId &&
+      this.pendingReplay.fingerprint === fingerprint
+    ) {
+      // Consume single-use submit allowance (e.g. replayed click on type="submit")
+      this.pendingReplay = null;
       return;
     }
 
@@ -271,6 +406,7 @@ export class FieldObserver {
     e.preventDefault();
     e.stopImmediatePropagation();
 
+    const approvedFingerprint = fingerprint;
     const submitter =
       e.submitter instanceof HTMLElement && form.contains(e.submitter) ? e.submitter : undefined;
 
@@ -278,7 +414,10 @@ export class FieldObserver {
 
     void this.modalController.show(assessment).then((decision) => {
       if (decision === 'proceed') {
-        this.recordApproval(actionId);
+        if (!this._running || !form.isConnected) return;
+        if (this.computeFormFingerprint(form) !== approvedFingerprint) {
+          return;
+        }
         this.submitFormSafely(form, submitter);
       } else {
         const focusTarget = firstRiskyField ?? submitter;
@@ -412,10 +551,32 @@ export class FieldObserver {
     );
   }
 
-  private analyzeForm(form: HTMLFormElement): {
-    assessment: RiskAssessment | null;
-    firstRiskyField: EditableElement | null;
-  } {
+  private getSubmitButtonTarget(e: Event): HTMLButtonElement | null {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+    for (const node of path) {
+      if (!(node instanceof Element)) continue;
+      if (node.id === 'leaklens-modal-host' || node.id === 'leaklens-badge-container') {
+        return null;
+      }
+      if (node instanceof HTMLButtonElement && node.matches(SUBMIT_BUTTON_SELECTOR)) {
+        return node;
+      }
+    }
+
+    if (e.target instanceof Element) {
+      if (e.target.closest('#leaklens-modal-host, #leaklens-badge-container')) {
+        return null;
+      }
+      const closest = e.target.closest(SUBMIT_BUTTON_SELECTOR);
+      if (closest instanceof HTMLButtonElement) {
+        return closest;
+      }
+    }
+
+    return null;
+  }
+
+  private collectFormEditableElements(form: HTMLFormElement): EditableElement[] {
     const candidateSet = new Set<EditableElement>();
 
     // Include HTML form controls (including external controls bound via form="id")
@@ -431,13 +592,27 @@ export class FieldObserver {
       }
     });
 
+    return Array.from(candidateSet);
+  }
+
+  private analyzeForm(form: HTMLFormElement): {
+    assessment: RiskAssessment | null;
+    firstRiskyField: EditableElement | null;
+  } {
+    return this.analyzeEditableElements(this.collectFormEditableElements(form));
+  }
+
+  private analyzeEditableElements(candidates: readonly EditableElement[]): {
+    assessment: RiskAssessment | null;
+    firstRiskyField: EditableElement | null;
+  } {
     const allDetections: DetectionResult[] = [];
     const seenDetections = new Set<string>();
     let bestAssessment: RiskAssessment | null = null;
     let topContext: FieldContext | null = null;
     let firstRiskyField: EditableElement | null = null;
 
-    for (const el of candidateSet) {
+    for (const el of candidates) {
       const value = this.readValue(el);
       if (!value.trim()) continue;
       const context = this.buildContext(el);
@@ -481,7 +656,7 @@ export class FieldObserver {
   }
 
   // ---------------------------------------------------------------------------
-  // Private — post-approval replay & approvals
+  // Private — post-approval replay & content-bound single-use tracking
   // ---------------------------------------------------------------------------
 
   private async replayEnterSubmit(
@@ -489,9 +664,17 @@ export class FieldObserver {
     form: HTMLFormElement | null,
     ctrlKey: boolean,
     metaKey: boolean,
+    actionId: string,
+    fingerprint: string,
   ): Promise<void> {
     if (!el.isConnected) return;
 
+    this.pendingReplay = {
+      actionId,
+      fingerprint,
+      allowClick: true,
+      allowSubmit: Boolean(form),
+    };
     this.bypassingKeydownEl = el;
     let defaultPreventedByPage = false;
 
@@ -523,6 +706,7 @@ export class FieldObserver {
       }
     } finally {
       this.bypassingKeydownEl = null;
+      this.pendingReplay = null;
     }
 
     if (defaultPreventedByPage) {
@@ -533,20 +717,50 @@ export class FieldObserver {
     // Give SPAs one brief tick to flush async state clears
     await new Promise<void>((resolve) => setTimeout(resolve, 40));
 
-    if (!el.isConnected || !this.readValue(el).trim()) {
+    if (!this._running || !el.isConnected || !this.readValue(el).trim()) {
       // Page already cleared or unmounted the composer on Enter
       return;
     }
+    if (form && !form.isConnected) return;
 
-    if (form && form.isConnected) {
+    const currentFingerprint = form
+      ? this.computeFormFingerprint(form)
+      : this.computeElementsFingerprint([el]);
+    if (currentFingerprint !== fingerprint) {
+      // Content changed after approval — do not replay silently
+      return;
+    }
+
+    if (form) {
       this.submitFormSafely(form);
       return;
     }
 
     // Non-<form> SPA fallback: click the closest enabled Send/Search/Submit button
     const sendBtn = this.findNearbySubmitButton(el);
-    if (sendBtn) {
-      sendBtn.click();
+    if (sendBtn && !sendBtn.disabled) {
+      this.replayButtonClick(sendBtn, null, actionId, fingerprint);
+    }
+  }
+
+  private replayButtonClick(
+    btn: HTMLButtonElement,
+    form: HTMLFormElement | null,
+    actionId: string,
+    fingerprint: string,
+  ): void {
+    this.pendingReplay = {
+      actionId,
+      fingerprint,
+      allowClick: true,
+      allowSubmit: Boolean(form),
+    };
+    this.bypassingClickButton = btn;
+    try {
+      btn.click();
+    } finally {
+      this.bypassingClickButton = null;
+      this.pendingReplay = null;
     }
   }
 
@@ -577,9 +791,7 @@ export class FieldObserver {
     let container: HTMLElement | null = el.parentElement;
     for (let depth = 0; depth < 4 && container; depth++) {
       const buttons = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(
-          'button[type="submit"]:not([disabled]), button[data-testid*="send"]:not([disabled]), button[aria-label*="send" i]:not([disabled]), button[aria-label*="submit" i]:not([disabled]), button[aria-label*="search" i]:not([disabled])',
-        ),
+        container.querySelectorAll<HTMLButtonElement>(SUBMIT_BUTTON_SELECTOR),
       );
       if (buttons.length === 1 && buttons[0]) {
         return buttons[0];
@@ -587,6 +799,38 @@ export class FieldObserver {
       container = container.parentElement;
     }
     return null;
+  }
+
+  private findComposersForButton(btn: HTMLButtonElement): EditableElement[] {
+    let container: HTMLElement | null = btn.parentElement;
+    for (
+      let depth = 0;
+      depth < 4 && container && container !== document.documentElement;
+      depth++
+    ) {
+      const candidates = Array.from(
+        container.querySelectorAll<Element>(EDITABLE_FIELD_SELECTOR),
+      ).filter((el): el is EditableElement => isEditableInput(el) && el.closest('form') === null);
+
+      const outermost = candidates.filter(
+        (ed) => !candidates.some((other) => other !== ed && other.contains(ed)),
+      );
+
+      if (container === document.body) {
+        // When walking as high as <body>, only pair composers whose nearest submit button IS this button
+        const directlyPaired = outermost.filter((ed) => this.findNearbySubmitButton(ed) === btn);
+        if (directlyPaired.length > 0) {
+          return directlyPaired;
+        }
+        break;
+      }
+
+      if (outermost.length > 0) {
+        return outermost;
+      }
+      container = container.parentElement;
+    }
+    return [];
   }
 
   private computeActionId(form: HTMLFormElement | null, el: EditableElement | null): string {
@@ -609,23 +853,26 @@ export class FieldObserver {
     return `${window.location.origin}|${elId}`.slice(0, 128);
   }
 
-  private isLocallyApproved(actionId: string): boolean {
-    const expiresAt = this.localApprovals.get(actionId);
-    if (expiresAt === undefined) return false;
-    if (Date.now() > expiresAt) {
-      this.localApprovals.delete(actionId);
-      return false;
-    }
-    return true;
+  private computeFormFingerprint(form: HTMLFormElement): string {
+    return this.computeElementsFingerprint(this.collectFormEditableElements(form));
   }
 
-  private recordApproval(actionId: string): void {
-    this.localApprovals.set(actionId, Date.now() + APPROVAL_TTL_MS);
-    safeSendMessage({
-      type: 'LEAKLENS_RECORD_APPROVAL',
-      tabId: -1,
-      actionId,
-    });
+  private computeElementsFingerprint(elements: readonly EditableElement[]): string {
+    const state = { h1: 0x811c9dc5, h2: 0x9e3779b1 };
+    let totalLen = 0;
+
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      if (!el) continue;
+      const fieldKey = el.getAttribute('name') || el.id || el.tagName.toLowerCase();
+      const val = this.readValue(el);
+      totalLen += val.length;
+      updateHash(state, `${i}:${fieldKey}:${val.length}:`);
+      updateHash(state, val);
+      updateHash(state, '|');
+    }
+
+    return `${state.h1.toString(16)}:${state.h2.toString(16)}:${totalLen}`;
   }
 
   private notifyWarningDetected(assessment: RiskAssessment): void {
@@ -717,8 +964,9 @@ export class FieldObserver {
       }
     }
 
-    // Sanitize: strip any long text that might contain sensitive content
-    const sanitize = (s: string): string => s.slice(0, 200).toLowerCase();
+    // Sanitize: split camelCase/_/- before lowercasing, and cap length to prevent leaking field content
+    const sanitize = (s: string): string => normalizeContextText(s.slice(0, 200)).slice(0, 200);
+    const sanitizeAutocomplete = (s: string): string => s.slice(0, 200).toLowerCase();
 
     const formAction = el.closest('form')?.getAttribute('action') ?? '';
     let formActionOrigin = '';
@@ -734,7 +982,7 @@ export class FieldObserver {
       labelText: sanitize(labelText),
       formActionOrigin,
       placeholder: sanitize(input?.placeholder ?? el.getAttribute('placeholder') ?? ''),
-      autocomplete: sanitize(input?.autocomplete ?? el.getAttribute('autocomplete') ?? ''),
+      autocomplete: sanitizeAutocomplete(input?.autocomplete ?? el.getAttribute('autocomplete') ?? ''),
       isPasswordField: input?.type === 'password',
       isInsideFrame: window !== window.top,
     };

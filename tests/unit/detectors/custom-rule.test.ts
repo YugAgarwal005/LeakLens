@@ -96,7 +96,9 @@ describe('CustomRuleDetector — Luhn validation', () => {
 });
 
 describe('CustomRuleDetector — safety', () => {
-  it('rejects patterns longer than 512 chars', () => {
+  it('rejects patterns longer than 500 chars (aligned with storage schema) and accepts 500 chars', () => {
+    expect(() => new CustomRuleDetector(makeRule({ pattern: 'a'.repeat(500) }))).not.toThrow();
+    expect(() => new CustomRuleDetector(makeRule({ pattern: 'a'.repeat(501) }))).toThrow();
     expect(() => new CustomRuleDetector(makeRule({ pattern: 'a'.repeat(513) }))).toThrow();
   });
 

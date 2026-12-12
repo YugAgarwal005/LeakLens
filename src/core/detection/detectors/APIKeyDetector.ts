@@ -13,6 +13,7 @@
 // that don't match known provider formats.
 
 import type { Detector } from '../Detector.js';
+import { matchContextKeywords } from '../Detector.js';
 import type { DetectionResult, FieldContext, RawFieldValue } from '../../types/index.js';
 
 // ---------------------------------------------------------------------------
@@ -29,9 +30,11 @@ interface NamedPattern {
 
 const NAMED_PATTERNS: NamedPattern[] = [
   // GitHub Personal Access Token (classic: ghp_, OAuth: gho_, etc.)
-  { name: 'GitHub PAT',       regex: /\b(gh[pousr]_[A-Za-z0-9_]{36,255})\b/g,          minLen: 40, maxLen: 260 },
-  // AWS Access Key ID
-  { name: 'AWS Access Key',   regex: /\b(AKIA[0-9A-Z]{16})\b/g,                         minLen: 20, maxLen: 20 },
+  { name: 'GitHub PAT',              regex: /\b(gh[pousr]_[A-Za-z0-9_]{36,255})\b/g,         minLen: 40, maxLen: 260 },
+  // GitHub Fine-Grained Personal Access Token
+  { name: 'GitHub Fine-Grained PAT', regex: /\b(github_pat_[A-Za-z0-9_]{50,})\b/g,          minLen: 61, maxLen: 512 },
+  // AWS Access Key ID (permanent AKIA and temporary STS ASIA)
+  { name: 'AWS Access Key',          regex: /\b((?:AKIA|ASIA)[0-9A-Z]{16})\b/g,             minLen: 20, maxLen: 20 },
   // AWS Secret Access Key (heuristic — 40 chars base64)
   { name: 'AWS Secret',       regex: /\b([A-Za-z0-9/+]{40})\b/g,                        minLen: 40, maxLen: 40 },
   // Stripe keys
@@ -89,6 +92,40 @@ const CONTEXT_HIGH = [
   'passphrase', 'client secret', 'client_secret',
 ];
 
+const AWS_TEXT_SIGNALS = [
+  'aws_secret_access_key',
+  'secretaccesskey',
+  'secret_access_key',
+  'aws_secret_key',
+  'aws secret access key',
+  'aws secret key',
+];
+
+const AWS_FIELD_SIGNALS = [
+  'aws_secret_access_key',
+  'secretaccesskey',
+  'secret_access_key',
+  'aws_secret_key',
+  'aws_secret',
+  'aws secret',
+  'secret access key',
+];
+
+function hasAwsSecretContext(text: string, context: FieldContext): boolean {
+  if (matchContextKeywords(text, AWS_TEXT_SIGNALS).length > 0) {
+    return true;
+  }
+
+  if (matchContextKeywords(context, AWS_FIELD_SIGNALS).length > 0) {
+    return true;
+  }
+
+  return (
+    matchContextKeywords(context, ['aws']).length > 0 &&
+    matchContextKeywords(context, ['secret', 'key']).length > 0
+  );
+}
+
 export class APIKeyDetector implements Detector {
   readonly id = 'apikey-v1';
   readonly version = '1.0.0';
@@ -101,8 +138,8 @@ export class APIKeyDetector implements Detector {
     const text = value as string;
     if (text.trim().length < 16) return [];
 
-    const contextText = this.contextText(context);
-    const contextSignals = CONTEXT_HIGH.filter((s) => contextText.includes(s));
+    const contextSignals = matchContextKeywords(context, CONTEXT_HIGH);
+    const hasAwsContext = hasAwsSecretContext(text, context);
     const results: DetectionResult[] = [];
     const seenRanges = new Set<string>();
 
@@ -114,8 +151,9 @@ export class APIKeyDetector implements Detector {
         const key = match[1] ?? match[0];
         if (!key) continue;
         if (key.length < minLen || key.length > maxLen) continue;
-        // Guard AWS Secret against 40-char git commit SHAs and low-entropy normal words
+        // Guard AWS Secret against git commit SHAs, low-entropy words, and ordinary URLs/strings lacking AWS context
         if (name === 'AWS Secret') {
+          if (!hasAwsContext) continue;
           if (/^[0-9a-f]{40}$/i.test(key)) continue;
           if (shannonEntropy(key) < MIN_ENTROPY) continue;
         }
@@ -169,9 +207,5 @@ export class APIKeyDetector implements Detector {
     if (key.startsWith('-----BEGIN')) return `[Private Key block]`;
     if (key.length <= 8) return `[${name}]`;
     return `${key.slice(0, 4)}${'X'.repeat(Math.min(key.length - 8, 16))}${key.slice(-4)}`;
-  }
-
-  private contextText(ctx: FieldContext): string {
-    return [ctx.labelText, ctx.placeholder, ctx.fieldName, ctx.autocomplete].join(' ').toLowerCase();
   }
 }

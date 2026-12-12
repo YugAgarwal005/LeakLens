@@ -6,7 +6,6 @@
 
 import { StorageManager } from '../src/core/storage/StorageManager';
 import { PolicyManager } from '../src/core/policy/PolicyManager';
-import { ApprovalTracker } from '../src/background/ApprovalTracker';
 import { SessionCounter } from '../src/background/SessionCounter';
 import { MessageRouter } from '../src/background/MessageRouter';
 
@@ -17,12 +16,10 @@ export default defineBackground(() => {
   // ---------------------------------------------------------------------------
   const storageManager = StorageManager.getInstance();
   const policyManager = new PolicyManager(storageManager);
-  const approvalTracker = new ApprovalTracker();
   const sessionCounter = new SessionCounter();
-  const messageRouter = new MessageRouter(approvalTracker, sessionCounter, policyManager);
+  const messageRouter = new MessageRouter(sessionCounter, policyManager);
 
   const readyPromise = Promise.all([
-    approvalTracker.hydrate(),
     sessionCounter.hydrate(),
     storageManager.get().catch(() => undefined),
   ]);
@@ -39,23 +36,6 @@ export default defineBackground(() => {
         // Non-critical if tab creation fails
       });
     }
-
-    // Auto-inject content scripts into existing http/https tabs so users don't have to reload them
-    browser.tabs
-      .query({ url: ['http://*/*', 'https://*/*'] })
-      .then((tabs) => {
-        for (const tab of tabs) {
-          if (tab.id) {
-            browser.scripting
-              .executeScript({
-                target: { tabId: tab.id, allFrames: true },
-                files: ['/content-scripts/content.js'],
-              })
-              .catch(() => {});
-          }
-        }
-      })
-      .catch(() => {});
   });
 
   // ---------------------------------------------------------------------------
@@ -82,34 +62,6 @@ export default defineBackground(() => {
   browser.storage.onChanged.addListener((_changes, area) => {
     if (area === 'local' || area === 'managed') {
       storageManager.invalidateCache();
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Tab navigation — invalidate per-tab "Take Risk" approvals
-  // ---------------------------------------------------------------------------
-  browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.status === 'loading') {
-      void readyPromise.then(() => approvalTracker.invalidateTab(tabId));
-    }
-  });
-
-  browser.tabs.onRemoved.addListener((tabId) => {
-    void readyPromise.then(() => approvalTracker.invalidateTab(tabId));
-  });
-
-  // ---------------------------------------------------------------------------
-  // Periodic cleanup — remove expired approvals every 10 minutes
-  // ---------------------------------------------------------------------------
-  void browser.alarms.get('leaklens-prune-approvals').then((existing) => {
-    if (!existing) {
-      browser.alarms.create('leaklens-prune-approvals', { periodInMinutes: 10 });
-    }
-  });
-
-  browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === 'leaklens-prune-approvals') {
-      void readyPromise.then(() => approvalTracker.pruneExpired());
     }
   });
 });

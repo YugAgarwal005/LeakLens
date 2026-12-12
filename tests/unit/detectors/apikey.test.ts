@@ -62,6 +62,21 @@ describe('APIKeyDetector — named patterns', () => {
     const r = D.detect(raw(fakeSlack), ctx());
     expect(r).toHaveLength(1);
   });
+
+  it('detects GitHub fine-grained token (github_pat_ prefix)', () => {
+    const fakeFinePat = 'github_pat_' + 'A'.repeat(22) + '_' + 'B'.repeat(59);
+    const r = D.detect(raw(fakeFinePat), ctx());
+    expect(r).toHaveLength(1);
+    expect(r[0]?.confidence).toBe('high');
+    expect(r[0]?.contextSignals.some(s => s.includes('GitHub'))).toBe(true);
+  });
+
+  it('detects AWS temporary access key ID (ASIA prefix)', () => {
+    const fakeAsia = 'ASIA' + 'A1B2C3D4E5F6G7H8';
+    const r = D.detect(raw(fakeAsia), ctx());
+    expect(r).toHaveLength(1);
+    expect(r[0]?.contextSignals.some(s => s.includes('AWS Access Key'))).toBe(true);
+  });
 });
 
 describe('APIKeyDetector — entropy detection', () => {
@@ -117,5 +132,39 @@ describe('APIKeyDetector — masked preview', () => {
       expect(r[0]!.maskedPreview).toMatch(/^ghp_/);
       expect(r[0]!.maskedPreview).toContain('X');
     }
+  });
+});
+
+describe('APIKeyDetector — AWS Secret requires AWS context', () => {
+  it('does NOT flag URLs with 40-char path segments without AWS context', () => {
+    expect(D.detect(raw('see https://github.com/YugAgarwal005/LeakLens/blob/main/README'), ctx())).toHaveLength(0);
+    expect(D.detect(raw('see https://github.com/YugAgarwal005/LeakLens/blob/main/REA'), ctx())).toHaveLength(0);
+    expect(
+      D.detect(raw('https://cdn.example.com/assets/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd'), ctx()),
+    ).toHaveLength(0);
+  });
+
+  it('does NOT flag a bare 40-char high-entropy string without AWS context', () => {
+    const bareSecret = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
+    expect(bareSecret.length).toBe(40);
+    expect(D.detect(raw(bareSecret), ctx())).toHaveLength(0);
+  });
+
+  it('flags a 40-char AWS secret when aws_secret_access_key or SecretAccessKey is in text', () => {
+    const sample = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
+    const r1 = D.detect(raw(`aws_secret_access_key=${sample}`), ctx());
+    expect(r1).toHaveLength(1);
+    expect(r1[0]?.confidence).toBe('high');
+
+    const r2 = D.detect(raw(`"SecretAccessKey": "${sample}"`), ctx());
+    expect(r2).toHaveLength(1);
+    expect(r2[0]?.confidence).toBe('high');
+  });
+
+  it('flags a 40-char AWS secret when field label/name indicates AWS secret', () => {
+    const sample = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
+    const r = D.detect(raw(sample), ctx({ labelText: 'AWS Secret Access Key' }));
+    expect(r).toHaveLength(1);
+    expect(r[0]?.confidence).toBe('high');
   });
 });

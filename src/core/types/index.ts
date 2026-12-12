@@ -157,22 +157,6 @@ export interface DomainPolicy {
 }
 
 // ---------------------------------------------------------------------------
-// Approval tracking (service worker, in-memory only)
-// ---------------------------------------------------------------------------
-
-/** A narrow, scoped approval for a single form submission action.
- *  Never contains raw field values.
- */
-export interface ApprovalRecord {
-  tabId: number;
-  /** Hash of {formActionOrigin, fieldNames} — ties approval to this specific form */
-  actionId: string;
-  /** Unix timestamp when this approval expires */
-  expiresAt: number;
-  grantedAt: number;
-}
-
-// ---------------------------------------------------------------------------
 // Extension messages (content script ↔ service worker)
 // ---------------------------------------------------------------------------
 
@@ -196,26 +180,6 @@ export interface MsgDomainPolicyResponse {
   policyType: DomainPolicyType;
 }
 
-/** Check if an approval exists for a given tab + action */
-export interface MsgCheckApproval {
-  type: 'LEAKLENS_CHECK_APPROVAL';
-  tabId: number;
-  actionId: string;
-}
-
-/** Response with approval status */
-export interface MsgApprovalResponse {
-  type: 'LEAKLENS_APPROVAL_RESPONSE';
-  approved: boolean;
-}
-
-/** Record a new approval */
-export interface MsgRecordApproval {
-  type: 'LEAKLENS_RECORD_APPROVAL';
-  tabId: number;
-  actionId: string;
-}
-
 /** Request the session counter state */
 export interface MsgGetSessionCounts {
   type: 'LEAKLENS_GET_SESSION_COUNTS';
@@ -233,40 +197,19 @@ export interface MsgGetSettings {
   type: 'LEAKLENS_GET_SETTINGS';
 }
 
+/** Request custom detectors (including managed policy overlay) */
+export interface MsgGetCustomDetectors {
+  type: 'LEAKLENS_GET_CUSTOM_DETECTORS';
+}
+
 export type ExtensionMessage =
   | MsgWarningDetected
   | MsgGetDomainPolicy
   | MsgDomainPolicyResponse
-  | MsgCheckApproval
-  | MsgApprovalResponse
-  | MsgRecordApproval
   | MsgGetSessionCounts
   | MsgSessionCountsResponse
-  | MsgGetSettings;
-
-// ---------------------------------------------------------------------------
-// Warning UI (warning iframe ↔ content script via postMessage)
-// ---------------------------------------------------------------------------
-
-/** Payload sent from content script to warning iframe.
- *  MUST NOT contain raw field values.
- */
-export interface WarningPayload {
-  type: 'LEAKLENS_SHOW_WARNING';
-  riskLevel: RiskLevel;
-  categories: readonly DataCategory[];
-  maskedPreviews: readonly MaskedPreview[];
-  destinationOrigin: string;
-  /** Nonce to prevent replay of this warning */
-  nonce: string;
-}
-
-/** Decision sent back from warning iframe to content script */
-export interface WarningDecision {
-  type: 'LEAKLENS_WARNING_DECISION';
-  decision: 'proceed' | 'cancel';
-  nonce: string;
-}
+  | MsgGetSettings
+  | MsgGetCustomDetectors;
 
 // ---------------------------------------------------------------------------
 // Storage schema types (see storage/schema.ts for Zod validators)
