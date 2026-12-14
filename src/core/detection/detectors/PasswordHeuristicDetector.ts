@@ -26,7 +26,10 @@ const MIN_LEN = 8;
 const MAX_LEN = 200;
 const MIN_DISTINCT_CHARS = 6;
 
-const SUPPRESS_LABELS = ['comment', 'message', 'description', 'note', 'feedback', 'text', 'content'];
+const SUPPRESS_LABELS = [
+  'comment', 'comments', 'message', 'messages', 'description',
+  'note', 'notes', 'feedback', 'text', 'content',
+];
 const SUPPRESS_AUTOCOMPLETE = ['current-password', 'new-password', 'one-time-code'];
 
 function hasPasswordComplexity(s: string): boolean {

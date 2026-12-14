@@ -6,7 +6,12 @@ import { PANDetector } from '../../../src/core/detection/detectors/PANDetector.j
 import { CardDetector } from '../../../src/core/detection/detectors/CardDetector.js';
 import { AadhaarDetector } from '../../../src/core/detection/detectors/AadhaarDetector.js';
 import { APIKeyDetector } from '../../../src/core/detection/detectors/APIKeyDetector.js';
+import { BankDetector } from '../../../src/core/detection/detectors/BankDetector.js';
+import { EmailDetector } from '../../../src/core/detection/detectors/EmailDetector.js';
+import { PhoneDetector } from '../../../src/core/detection/detectors/PhoneDetector.js';
+import { UPIDetector } from '../../../src/core/detection/detectors/UPIDetector.js';
 import { PasswordHeuristicDetector } from '../../../src/core/detection/detectors/PasswordHeuristicDetector.js';
+import { CustomRuleDetector } from '../../../src/core/detection/detectors/CustomRuleDetector.js';
 import { DetectorRegistry } from '../../../src/core/detection/DetectorRegistry.js';
 import { DetectionEngine } from '../../../src/core/detection/DetectionEngine.js';
 import { BadgeManager } from '../../../src/content/BadgeManager.js';
@@ -102,5 +107,93 @@ describe('Context keyword matching — whole-word & camelCase/separator splittin
       observer.stop();
       badge.destroy();
     }
+  });
+
+  it('recognizes run-together account names ("accountnumber", "acctno", "bankaccount") in BankDetector', () => {
+    const bank = new BankDetector();
+    for (const fieldName of ['accountnumber', 'acctno', 'bankaccount']) {
+      const acctRes = bank.detect(raw('12345678901'), ctx({ fieldName }));
+      expect(acctRes, `Expected account detection for fieldName="${fieldName}"`).toHaveLength(1);
+      expect(acctRes[0]?.confidence).toBe('high');
+
+      // Also upgrades paired IFSC to high confidence (counts as account context)
+      const ifscRes = bank.detect(raw('SBIN0001234'), ctx({ fieldName }));
+      expect(ifscRes, `Expected upgraded IFSC detection for fieldName="${fieldName}"`).toHaveLength(1);
+      expect(ifscRes[0]?.confidence).toBe('high');
+    }
+  });
+
+  it('recognizes run-together names across all other detectors without false-matching "company" as "pan"', () => {
+    const aadhaar = new AadhaarDetector();
+    const validAadhaar = '23456789012' + verhoeffGenerate('23456789012').toString();
+    for (const fieldName of ['aadhaarnumber', 'aadharnumber', 'aadhaarno', 'uidnumber']) {
+      const res = aadhaar.detect(raw(validAadhaar), ctx({ fieldName }));
+      expect(res, `Expected high confidence Aadhaar for "${fieldName}"`).toHaveLength(1);
+      expect(res[0]?.confidence).toBe('high');
+    }
+    expect(aadhaar.detect(raw(validAadhaar), ctx({ fieldName: 'guid' }))[0]?.confidence).toBe('medium');
+
+    const pan = new PANDetector();
+    for (const fieldName of ['pannumber', 'panno', 'pancardnumber', 'incometaxnumber']) {
+      const res = pan.detect(raw('ABCPF1234A'), ctx({ fieldName }));
+      expect(res, `Expected high confidence PAN for "${fieldName}"`).toHaveLength(1);
+      expect(res[0]?.confidence).toBe('high');
+    }
+    for (const companyLabel of ['company', 'companyname', 'company profile', 'companion']) {
+      const rComp = pan.detect(raw('ABCPF1234A'), ctx({ labelText: companyLabel }));
+      expect(rComp[0]?.contextSignals).not.toContain('pan');
+      expect(rComp[0]?.confidence).toBe('medium');
+    }
+
+    const phone = new PhoneDetector();
+    for (const fieldName of ['mobilenumber', 'phonenumber', 'mobileno', 'phoneno', 'contactnumber']) {
+      expect(
+        phone.detect(raw('9876543210'), ctx({ fieldName })),
+        `Expected PhoneDetector suppression on "${fieldName}"`,
+      ).toHaveLength(0);
+    }
+
+    const email = new EmailDetector();
+    for (const fieldName of ['emailaddress', 'emailid', 'contactemail', 'useremail']) {
+      expect(
+        email.detect(raw('user@example.com'), ctx({ fieldName })),
+        `Expected EmailDetector suppression on "${fieldName}"`,
+      ).toHaveLength(0);
+    }
+
+    const card = new CardDetector();
+    expect(card.detect(raw('5555555555554444'), ctx({ fieldName: 'cardnumber' }))[0]?.contextSignals).toContain('card number');
+    expect(card.detect(raw('5555555555554444'), ctx({ fieldName: 'creditcard' }))[0]?.contextSignals).toContain('card');
+    expect(card.detect(raw('5555555555554444'), ctx({ fieldName: 'company' }))[0]?.contextSignals).not.toContain('pan');
+
+    const upi = new UPIDetector();
+    expect(upi.detect(raw('john@okaxis'), ctx({ fieldName: 'upiid' }))[0]?.contextSignals).toContain('upi');
+
+    const api = new APIKeyDetector();
+    expect(api.detect(raw('ghp_' + 'A'.repeat(36)), ctx({ fieldName: 'apikey' }))[0]?.contextSignals).toContain('api key');
+    expect(api.detect(raw('ghp_' + 'A'.repeat(36)), ctx({ fieldName: 'authtoken' }))[0]?.contextSignals).toContain('auth');
+    expect(api.detect(raw('ghp_' + 'A'.repeat(36)), ctx({ fieldName: 'author' }))[0]?.contextSignals).not.toContain('auth');
+    expect(
+      api.detect(raw('wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'), ctx({ fieldName: 'awssecretaccesskey' })),
+    ).toHaveLength(1);
+
+    const phd = new PasswordHeuristicDetector();
+    expect(phd.detect(raw('MySecr3t!Pass'), ctx({ fieldName: 'commenttext' }))).toHaveLength(0);
+    expect(phd.detect(raw('MySecr3t!Pass'), ctx({ fieldName: 'feedbacktext' }))).toHaveLength(0);
+
+    const custom = new CustomRuleDetector({
+      id: 'custom-emp',
+      name: 'Emp',
+      pattern: '\\bEMP\\d{4}\\b',
+      flags: '',
+      category: 'CUSTOM',
+      region: 'GLOBAL',
+      severity: 'medium',
+      requireContext: ['pan', 'number'],
+      luhnValidate: false,
+      enabled: true,
+    });
+    expect(custom.detect(raw('EMP1234'), ctx({ fieldName: 'pannumber' }))[0]?.confidence).toBe('high');
+    expect(custom.detect(raw('EMP1234'), ctx({ fieldName: 'company' }))[0]?.confidence).toBe('low');
   });
 });

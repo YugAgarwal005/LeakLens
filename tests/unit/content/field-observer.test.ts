@@ -640,4 +640,173 @@ describe('Content Pipeline (FieldObserver + BadgeManager + ModalController)', ()
     expect(internalRoot).toBeTruthy();
     expect(internalRoot?.getElementById('leaklens-btn-proceed')).not.toBeNull();
   });
+
+  it('intercepts clicks on [role="button"] send controls (including nested icons) and replays only once on Proceed', async () => {
+    const { badge, modal, observer } = createPipeline();
+    activeObserver = observer;
+    activeBadge = badge;
+    activeModal = modal;
+    observer.start();
+
+    const showSpy = vi.spyOn(modal, 'show');
+    const wrap = document.createElement('div');
+    const composer = document.createElement('div');
+    composer.setAttribute('contenteditable', 'true');
+    composer.textContent = '234567890124';
+
+    const roleSend = document.createElement('div');
+    roleSend.setAttribute('role', 'button');
+    roleSend.setAttribute('aria-label', 'Send message');
+    const svgIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    roleSend.appendChild(svgIcon);
+
+    let clickCount = 0;
+    roleSend.addEventListener('click', () => {
+      clickCount++;
+    });
+
+    wrap.append(composer, roleSend);
+    document.body.appendChild(wrap);
+
+    // Clicking nested <svg> inside [role="button"] send control must be intercepted
+    const ev1 = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+    svgIcon.dispatchEvent(ev1);
+    expect(ev1.defaultPrevented).toBe(true);
+    expect(modal.isOpen).toBe(true);
+    expect(clickCount).toBe(0);
+
+    // Go Back cancels cleanly
+    (modal.getContentRoot()?.getElementById('leaklens-btn-cancel') as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(clickCount).toBe(0);
+
+    // Click again -> Proceed -> replays click ONCE
+    roleSend.click();
+    expect(modal.isOpen).toBe(true);
+    (modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(modal.isOpen).toBe(false);
+    expect(clickCount).toBe(1);
+
+    // Clicking again afterwards with the secret still present opens modal again (single-use approval)
+    roleSend.click();
+    expect(modal.isOpen).toBe(true);
+    expect(showSpy).toHaveBeenCalledTimes(3);
+    modal.dismiss('cancel');
+
+    // Synchronous nested MouseEvent('click') re-dispatch inside handler must also be blocked (never 2 replays)
+    const nestedBtn = document.createElement('div');
+    nestedBtn.setAttribute('role', 'button');
+    nestedBtn.textContent = 'Send';
+    let nestedCount = 0;
+    nestedBtn.addEventListener('click', () => {
+      nestedCount++;
+      if (nestedCount === 1) {
+        nestedBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+    });
+    wrap.appendChild(nestedBtn);
+    nestedBtn.click();
+    expect(modal.isOpen).toBe(true);
+    (modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(nestedCount).toBe(1);
+    if (modal.isOpen) modal.dismiss('cancel');
+  });
+
+  it('intercepts clicks on unlabelled icon buttons beside a chat composer and replays only once', async () => {
+    const { badge, modal, observer } = createPipeline();
+    activeObserver = observer;
+    activeBadge = badge;
+    activeModal = modal;
+    observer.start();
+
+    const showSpy = vi.spyOn(modal, 'show');
+    const wrap = document.createElement('div');
+    const composer = document.createElement('textarea');
+    composer.placeholder = 'Message Claude...';
+    composer.value = '234567890124';
+
+    // Labelled attach button beside composer must NOT trigger warning modal
+    const attachBtn = document.createElement('button');
+    attachBtn.type = 'button';
+    attachBtn.setAttribute('aria-label', 'Attach files');
+    attachBtn.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+
+    // Unlabelled SVG icon send button beside chat composer
+    const unlabelledIconBtn = document.createElement('button');
+    unlabelledIconBtn.type = 'button';
+    const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    unlabelledIconBtn.appendChild(iconSvg);
+
+    let sendClicks = 0;
+    let attachClicks = 0;
+    attachBtn.addEventListener('click', () => { attachClicks++; });
+    unlabelledIconBtn.addEventListener('click', () => { sendClicks++; });
+
+    wrap.append(composer, attachBtn, unlabelledIconBtn);
+    document.body.appendChild(wrap);
+
+    // Labelled non-send button passes untouched
+    attachBtn.click();
+    expect(attachClicks).toBe(1);
+    expect(modal.isOpen).toBe(false);
+
+    // Unlabelled icon button is intercepted
+    const iconClick = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+    iconSvg.dispatchEvent(iconClick);
+    expect(iconClick.defaultPrevented).toBe(true);
+    expect(modal.isOpen).toBe(true);
+    expect(sendClicks).toBe(0);
+
+    // Proceed replays once
+    (modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(sendClicks).toBe(1);
+    expect(modal.isOpen).toBe(false);
+
+    // Second click on unlabelled icon button re-opens modal
+    unlabelledIconBtn.click();
+    expect(modal.isOpen).toBe(true);
+    expect(showSpy).toHaveBeenCalledTimes(2);
+    modal.dismiss('cancel');
+
+    // Unlabelled [role="button"] SVG beside contenteditable composer also intercepts
+    const ceWrap = document.createElement('div');
+    const ceComposer = document.createElement('div');
+    ceComposer.id = 'prompt-textarea';
+    ceComposer.setAttribute('contenteditable', 'true');
+    ceComposer.textContent = '234567890124';
+    const ceIconRoleBtn = document.createElement('div');
+    ceIconRoleBtn.setAttribute('role', 'button');
+    ceIconRoleBtn.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+    let ceClicks = 0;
+    ceIconRoleBtn.addEventListener('click', () => { ceClicks++; });
+    ceWrap.append(ceComposer, ceIconRoleBtn);
+    document.body.appendChild(ceWrap);
+
+    ceIconRoleBtn.click();
+    expect(modal.isOpen).toBe(true);
+    expect(ceClicks).toBe(0);
+    (modal.getContentRoot()?.getElementById('leaklens-btn-proceed') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(ceClicks).toBe(1);
+
+    // Unlabelled icon button in an unrelated assistant message bubble must NOT pair with composer
+    const thread = document.createElement('div');
+    const msgBubble = document.createElement('div');
+    msgBubble.setAttribute('data-message-author-role', 'assistant');
+    const copyIconBtn = document.createElement('button');
+    copyIconBtn.type = 'button';
+    copyIconBtn.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+    let copyClicks = 0;
+    copyIconBtn.addEventListener('click', () => { copyClicks++; });
+    msgBubble.appendChild(copyIconBtn);
+    thread.append(msgBubble, ceWrap);
+    document.body.appendChild(thread);
+
+    copyIconBtn.click();
+    expect(copyClicks).toBe(1);
+    expect(modal.isOpen).toBe(false);
+  });
 });

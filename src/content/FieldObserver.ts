@@ -26,8 +26,27 @@ import type { ModalController } from './ModalController.js';
 
 type EditableElement = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
 
-const SUBMIT_BUTTON_SELECTOR =
-  'button[type="submit"]:not([disabled]), button[data-testid*="send"]:not([disabled]), button[aria-label*="send" i]:not([disabled]), button[aria-label*="submit" i]:not([disabled]), button[aria-label*="search" i]:not([disabled])';
+const SUBMIT_CONTROL_CANDIDATE_SELECTOR =
+  'button, [role="button"], input[type="submit"], input[type="image"]';
+
+const EXPLICIT_SEND_SINGLE_WORDS = new Set(['send', 'submit', 'search', 'ask', 'post']);
+const EXPLICIT_SEND_PHRASES = new Set([
+  'send message', 'send prompt', 'send query', 'send now',
+  'submit message', 'submit prompt', 'submit query', 'submit now',
+  'search message', 'search prompt', 'search query', 'search now',
+  'ask now', 'post now',
+]);
+
+function isExplicitSendLabel(text: string): boolean {
+  const norm = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  return EXPLICIT_SEND_SINGLE_WORDS.has(norm) || EXPLICIT_SEND_PHRASES.has(norm);
+}
+const EXPLICIT_SEND_ATTR_REGEX = /\b(?:send|submit|search)\b/;
+const EXPLICIT_NON_SEND_WORD_REGEX = /\b(?:clear|close|cancel|stop|remove|delete|menu|toggle|attach|upload)\b/;
+const NON_SEND_CONTROL_ATTR_REGEX =
+  /\b(?:attach|upload|file|image|photo|camera|mic|voice|audio|record|dictat|emoji|gif|sticker|close|cancel|dismiss|stop|pause|copy|edit|delete|remove|clear|menu|more|setting|bold|italic|underline|link|code|model|plus|add|toggle|reveal|show|hide|expand|collapse|thumbs|like|dislike|regenerate|share|speak|read)\b/;
+const CHAT_COMPOSER_HINT_REGEX =
+  /\b(?:chat|prompt|composer|copilot|chatgpt|claude|gemini|perplexity|assistant|ask|message|reply|prosemirror|lexical)\b/;
 
 interface PendingReplayApproval {
   actionId: string;
@@ -99,6 +118,122 @@ function isContentEditableHost(el: HTMLElement): boolean {
   return normalized === '' || normalized === 'true' || normalized === 'plaintext-only';
 }
 
+function isControlDisabled(el: HTMLElement): boolean {
+  if ((el as HTMLButtonElement).disabled === true) return true;
+  if (el.hasAttribute('disabled')) return true;
+  return (el.getAttribute('aria-disabled') ?? '').toLowerCase() === 'true';
+}
+
+function isButtonControl(el: Element): el is HTMLElement {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el instanceof HTMLButtonElement) return true;
+  if (el instanceof HTMLInputElement) {
+    const t = (el.type || '').toLowerCase();
+    return t === 'submit' || t === 'image';
+  }
+  return (el.getAttribute('role') ?? '').toLowerCase() === 'button';
+}
+
+function extractVisibleButtonText(root: Element): string {
+  const parts: string[] = [];
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.textContent) parts.push(node.textContent);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const elem = node as Element;
+    const tag = elem.tagName.toUpperCase();
+    if (tag === 'SVG' || tag === 'STYLE' || tag === 'SCRIPT') return;
+    if (elem.getAttribute('aria-hidden') === 'true' || elem.hasAttribute('hidden')) return;
+    for (const child of Array.from(elem.childNodes)) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function getAriaLabelledByText(el: HTMLElement): string {
+  const ids = (el.getAttribute('aria-labelledby') ?? '').trim();
+  if (!ids) return '';
+  const parts: string[] = [];
+  for (const id of ids.split(/\s+/)) {
+    const ref = id ? document.getElementById(id) : null;
+    const text = ref?.textContent?.trim();
+    if (text) parts.push(text);
+  }
+  return parts.join(' ').trim();
+}
+
+function isExplicitSendControl(el: HTMLElement): boolean {
+  if (!isButtonControl(el) || isControlDisabled(el)) return false;
+  if (el instanceof HTMLInputElement) return true;
+  if (el instanceof HTMLButtonElement && (el.getAttribute('type') ?? '').toLowerCase() === 'submit') {
+    return true;
+  }
+
+  const testId = el.getAttribute('data-testid') ?? '';
+  if (testId && /(?:send|submit)/i.test(testId) && !EXPLICIT_NON_SEND_WORD_REGEX.test(normalizeContextText(testId))) {
+    return true;
+  }
+
+  for (const attr of [
+    el.getAttribute('aria-label') ?? '',
+    el.getAttribute('title') ?? '',
+    getAriaLabelledByText(el),
+  ]) {
+    if (!attr) continue;
+    const norm = normalizeContextText(attr);
+    if (EXPLICIT_SEND_ATTR_REGEX.test(norm) && !EXPLICIT_NON_SEND_WORD_REGEX.test(norm)) {
+      return true;
+    }
+  }
+
+  const visibleText = extractVisibleButtonText(el);
+  if (visibleText.length > 0 && visibleText.length <= 24 && isExplicitSendLabel(visibleText)) {
+    return true;
+  }
+
+  const svgTitle = el.querySelector('svg > title')?.textContent?.trim() ?? '';
+  if (svgTitle.length > 0 && svgTitle.length <= 24 && isExplicitSendLabel(svgTitle)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isUnlabelledIconButton(el: HTMLElement): boolean {
+  if (!isButtonControl(el) || el instanceof HTMLInputElement || isControlDisabled(el)) return false;
+  if (el.closest('nav, [role="navigation"], [role="menubar"]') !== null) return false;
+  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-expanded')) return false;
+  const hasPopup = (el.getAttribute('aria-haspopup') ?? '').toLowerCase();
+  if (hasPopup === 'menu' || hasPopup === 'listbox' || hasPopup === 'dialog') return false;
+
+  if ((el.getAttribute('aria-label') ?? '').trim() !== '') return false;
+  if ((el.getAttribute('title') ?? '').trim() !== '') return false;
+  if (getAriaLabelledByText(el) !== '') return false;
+  if ((el.querySelector('svg > title')?.textContent?.trim() ?? '') !== '') return false;
+
+  const meta = normalizeContextText(
+    [
+      el.id,
+      el.getAttribute('name') ?? '',
+      el.getAttribute('data-testid') ?? '',
+      el.getAttribute('data-action') ?? '',
+    ].join(' '),
+  );
+  if (NON_SEND_CONTROL_ATTR_REGEX.test(meta)) return false;
+
+  const visibleText = extractVisibleButtonText(el);
+  const isPureGlyph = visibleText.length > 0 && visibleText.length <= 2 && !/[a-z0-9]/i.test(visibleText);
+  if (visibleText !== '' && !isPureGlyph) return false;
+
+  const hasIconChild = el.querySelector('svg, img, i, [data-icon], [class*="icon" i]') !== null;
+  const hasIconClass = /\b(?:icon|send|submit)\b/.test(normalizeContextText(el.className || ''));
+  return hasIconChild || isPureGlyph || hasIconClass;
+}
+
 function isEditableInput(el: Element): el is EditableElement {
   if (el instanceof HTMLInputElement) {
     if (NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase())) return false;
@@ -133,7 +268,7 @@ export class FieldObserver {
   private pendingReplay: PendingReplayApproval | null = null;
   private bypassingForm: HTMLFormElement | null = null;
   private bypassingKeydownEl: EditableElement | null = null;
-  private bypassingClickButton: HTMLButtonElement | null = null;
+  private bypassingClickButton: HTMLElement | null = null;
   private pruneScheduled = false;
 
   /** Whether the observer is currently active. */
@@ -296,14 +431,35 @@ export class FieldObserver {
   };
 
   private handleClickEvent = (e: Event): void => {
-    if (!this._running || this.modalController.isOpen) return;
+    if (!this._running) return;
     if (e instanceof MouseEvent && e.button !== 0) return;
 
     const btn = this.getSubmitButtonTarget(e);
-    if (!btn || btn.disabled) return;
-    if (this.bypassingClickButton === btn) return;
+    if (!btn || isControlDisabled(btn)) return;
 
-    const form = btn.form ?? btn.closest('form');
+    if (this.modalController.isOpen) {
+      // Never allow sending via page button clicks while a confirmation modal is open
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+
+    if (this.bypassingClickButton === btn) {
+      // Consume immediately so synchronous nested/double btn.click() only replays once
+      this.bypassingClickButton = null;
+      if (this.pendingReplay) {
+        this.pendingReplay.allowClick = false;
+        if (!this.pendingReplay.allowSubmit) {
+          this.pendingReplay = null;
+        }
+      }
+      return;
+    }
+
+    const form =
+      btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement
+        ? (btn.form ?? btn.closest('form'))
+        : btn.closest('form');
     const composers = form ? [] : this.findComposersForButton(btn);
     if (!form && composers.length === 0) return;
 
@@ -343,7 +499,7 @@ export class FieldObserver {
 
     void this.modalController.show(assessment).then((decision) => {
       if (decision === 'proceed') {
-        if (!this._running || !btn.isConnected || btn.disabled) return;
+        if (!this._running || !btn.isConnected || isControlDisabled(btn)) return;
         if (form && !form.isConnected) return;
 
         const liveComposers = form ? [] : this.findComposersForButton(btn);
@@ -551,14 +707,19 @@ export class FieldObserver {
     );
   }
 
-  private getSubmitButtonTarget(e: Event): HTMLButtonElement | null {
+  private isSubmitControlMatch(el: HTMLElement): boolean {
+    if (isExplicitSendControl(el)) return true;
+    return isUnlabelledIconButton(el) && this.findChatComposersForButton(el).length > 0;
+  }
+
+  private getSubmitButtonTarget(e: Event): HTMLElement | null {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
     for (const node of path) {
       if (!(node instanceof Element)) continue;
       if (node.id === 'leaklens-modal-host' || node.id === 'leaklens-badge-container') {
         return null;
       }
-      if (node instanceof HTMLButtonElement && node.matches(SUBMIT_BUTTON_SELECTOR)) {
+      if (isButtonControl(node) && this.isSubmitControlMatch(node)) {
         return node;
       }
     }
@@ -567,8 +728,8 @@ export class FieldObserver {
       if (e.target.closest('#leaklens-modal-host, #leaklens-badge-container')) {
         return null;
       }
-      const closest = e.target.closest(SUBMIT_BUTTON_SELECTOR);
-      if (closest instanceof HTMLButtonElement) {
+      const closest = e.target.closest(SUBMIT_CONTROL_CANDIDATE_SELECTOR);
+      if (closest && isButtonControl(closest) && this.isSubmitControlMatch(closest)) {
         return closest;
       }
     }
@@ -738,13 +899,13 @@ export class FieldObserver {
 
     // Non-<form> SPA fallback: click the closest enabled Send/Search/Submit button
     const sendBtn = this.findNearbySubmitButton(el);
-    if (sendBtn && !sendBtn.disabled) {
+    if (sendBtn && !isControlDisabled(sendBtn)) {
       this.replayButtonClick(sendBtn, null, actionId, fingerprint);
     }
   }
 
   private replayButtonClick(
-    btn: HTMLButtonElement,
+    btn: HTMLElement,
     form: HTMLFormElement | null,
     actionId: string,
     fingerprint: string,
@@ -757,7 +918,11 @@ export class FieldObserver {
     };
     this.bypassingClickButton = btn;
     try {
-      btn.click();
+      if (typeof btn.click === 'function') {
+        btn.click();
+      } else {
+        btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }));
+      }
     } finally {
       this.bypassingClickButton = null;
       this.pendingReplay = null;
@@ -787,21 +952,106 @@ export class FieldObserver {
     }
   }
 
-  private findNearbySubmitButton(el: EditableElement): HTMLButtonElement | null {
-    let container: HTMLElement | null = el.parentElement;
-    for (let depth = 0; depth < 4 && container; depth++) {
-      const buttons = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(SUBMIT_BUTTON_SELECTOR),
+  private isChatComposer(el: EditableElement, container: HTMLElement): boolean {
+    const rawMeta = [
+      el.id,
+      el.getAttribute('name') ?? '',
+      el.getAttribute('data-testid') ?? '',
+      el.getAttribute('aria-label') ?? '',
+      el.getAttribute('placeholder') ?? '',
+      el.className || '',
+    ].join(' ');
+    const normMeta = normalizeContextText(rawMeta);
+    const containerMeta = normalizeContextText(
+      [
+        container.id,
+        container.getAttribute('data-testid') ?? '',
+        container.getAttribute('aria-label') ?? '',
+        container.className || '',
+      ].join(' '),
+    );
+
+    if (el instanceof HTMLInputElement) {
+      const t = (el.type || 'text').toLowerCase();
+      if (t !== 'text' && t !== 'search') return false;
+      return this.isSubmitOnEnterEditor(el) || CHAT_COMPOSER_HINT_REGEX.test(normMeta);
+    }
+
+    if (MULTILINE_EDITOR_KEYWORDS.some((kw) => normMeta.includes(kw))) {
+      return false;
+    }
+
+    if (this.isSubmitOnEnterEditor(el)) return true;
+    if (CHAT_COMPOSER_HINT_REGEX.test(normMeta) || CHAT_COMPOSER_HINT_REGEX.test(containerMeta)) {
+      return true;
+    }
+    if ((el.getAttribute('role') ?? '').toLowerCase() === 'textbox') {
+      return true;
+    }
+
+    // Bare textarea/contenteditable composer fallback inside a compact container (no other form inputs)
+    if (el instanceof HTMLTextAreaElement || isContentEditableHost(el)) {
+      const hasOtherFormControls =
+        container.querySelector('input:not([type="hidden"]):not([type="file"]), select') !== null;
+      if (!hasOtherFormControls) return true;
+    }
+
+    return false;
+  }
+
+  private findChatComposersForButton(btn: HTMLElement): EditableElement[] {
+    let container: HTMLElement | null = btn.parentElement;
+    for (
+      let depth = 0;
+      depth < 4 && container && container !== document.body && container !== document.documentElement;
+      depth++
+    ) {
+      if (container.tagName === 'MAIN' || container.querySelector('[data-message-author-role], article')) {
+        break;
+      }
+
+      const candidates = Array.from(
+        container.querySelectorAll<Element>(EDITABLE_FIELD_SELECTOR),
+      ).filter((el): el is EditableElement => isEditableInput(el));
+
+      const outermost = candidates.filter(
+        (ed) => !candidates.some((other) => other !== ed && other.contains(ed)),
       );
-      if (buttons.length === 1 && buttons[0]) {
-        return buttons[0];
+
+      const currentContainer = container;
+      const composers = outermost.filter((ed) => this.isChatComposer(ed, currentContainer));
+      if (composers.length > 0) {
+        return composers;
+      }
+      container = container.parentElement;
+    }
+    return [];
+  }
+
+  private findNearbySubmitButton(el: EditableElement): HTMLElement | null {
+    let container: HTMLElement | null = el.parentElement;
+    for (let depth = 0; depth < 4 && container && container !== document.documentElement; depth++) {
+      const controls = Array.from(
+        container.querySelectorAll<Element>(SUBMIT_CONTROL_CANDIDATE_SELECTOR),
+      ).filter((node): node is HTMLElement => isButtonControl(node));
+
+      const explicit = controls.filter((c) => isExplicitSendControl(c));
+      if (explicit.length === 1 && explicit[0]) {
+        return explicit[0];
+      }
+
+      if (explicit.length === 0 && this.isChatComposer(el, container)) {
+        const iconButtons = controls.filter((c) => isUnlabelledIconButton(c));
+        if (iconButtons.length === 1 && iconButtons[0]) {
+          return iconButtons[0];
+        }
       }
       container = container.parentElement;
     }
     return null;
   }
 
-  private findComposersForButton(btn: HTMLButtonElement): EditableElement[] {
+  private findComposersForButton(btn: HTMLElement): EditableElement[] {
     let container: HTMLElement | null = btn.parentElement;
     for (
       let depth = 0;

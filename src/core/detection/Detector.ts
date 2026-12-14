@@ -69,20 +69,187 @@ export function maskValue(matched: string, minLen = 8): string {
 // Shared whole-word context matcher — used by all detectors
 // ---------------------------------------------------------------------------
 
+/** Run-together lowercase field-name compounds normalized to space-separated words */
+const RUN_TOGETHER_COMPOUNDS: Readonly<Record<string, string>> = {
+  // Bank & account
+  accountnumber: 'account number',
+  accountnumbers: 'account numbers',
+  accountno: 'account no',
+  acctno: 'acct no',
+  acctnumber: 'acct number',
+  acno: 'a/c no',
+  acnumber: 'a/c number',
+  bankaccount: 'bank account',
+  bankaccountno: 'bank account no',
+  bankaccountnumber: 'bank account number',
+  bankacct: 'bank acct',
+  bankacctno: 'bank acct no',
+  savingsaccount: 'savings account',
+  currentaccount: 'current account',
+  beneficiaryaccount: 'beneficiary account',
+  ifsccode: 'ifsc code',
+  ifscno: 'ifsc no',
+  bankifsc: 'bank ifsc',
+  bankcode: 'bank code',
+  branchcode: 'branch code',
+
+  // Aadhaar / Government ID
+  aadhaarnumber: 'aadhaar number',
+  aadhaarno: 'aadhaar no',
+  aadhaarid: 'aadhaar id',
+  aadhaarcard: 'aadhaar card',
+  aadharnumber: 'aadhar number',
+  aadharno: 'aadhar no',
+  aadharid: 'aadhar id',
+  aadharcard: 'aadhar card',
+  uidnumber: 'uid number',
+  uidno: 'uid no',
+  uidaiid: 'uidai id',
+  uidainumber: 'uidai number',
+  uniqueid: 'unique id',
+  uniqueidentification: 'unique identification',
+  enrollmentnumber: 'enrollment number',
+  enrollmentno: 'enrollment no',
+  enrolmentnumber: 'enrolment number',
+  enrolmentno: 'enrolment no',
+  identitynumber: 'identity number',
+  idnumber: 'id number',
+  idno: 'id no',
+  governmentid: 'government id',
+  govtid: 'govt id',
+  kycid: 'kyc id',
+
+  // PAN & tax
+  pannumber: 'pan number',
+  panno: 'pan no',
+  panid: 'pan id',
+  pancard: 'pan card',
+  pancardnumber: 'pan card number',
+  pancardno: 'pan card no',
+  permanentaccount: 'permanent account',
+  permanentaccountnumber: 'permanent account number',
+  incometax: 'income tax',
+  incometaxnumber: 'income tax number',
+  taxid: 'tax id',
+  taxnumber: 'tax number',
+  taxno: 'tax no',
+  idproof: 'id proof',
+
+  // Payment cards
+  cardnumber: 'card number',
+  cardno: 'card no',
+  creditcard: 'credit card',
+  creditcardnumber: 'credit card number',
+  creditcardno: 'credit card no',
+  debitcard: 'debit card',
+  debitcardnumber: 'debit card number',
+  debitcardno: 'debit card no',
+  paymentcard: 'payment card',
+  cardholder: 'card holder',
+  cardholdername: 'card holder name',
+  expirydate: 'expiry date',
+  expirationdate: 'expiration date',
+
+  // UPI
+  upiid: 'upi id',
+  upivpa: 'upi vpa',
+  upinumber: 'upi number',
+  upihandle: 'upi handle',
+  vpaid: 'vpa id',
+  virtualpayment: 'virtual payment',
+  virtualpaymentaddress: 'virtual payment address',
+  bhimupi: 'bhim upi',
+  gpayid: 'gpay id',
+  paytmid: 'paytm id',
+  phonepeid: 'phonepe id',
+  sendmoney: 'send money',
+
+  // Contact (email & phone)
+  emailaddress: 'email address',
+  emailid: 'email id',
+  mailid: 'mail id',
+  useremail: 'user email',
+  workemail: 'work email',
+  personalemail: 'personal email',
+  contactemail: 'contact email',
+  confirmemail: 'confirm email',
+  primaryemail: 'primary email',
+  secondaryemail: 'secondary email',
+  mobilenumber: 'mobile number',
+  mobileno: 'mobile no',
+  phonenumber: 'phone number',
+  phoneno: 'phone no',
+  telephonenumber: 'telephone number',
+  whatsappnumber: 'whatsapp number',
+  contactnumber: 'contact number',
+  contactno: 'contact no',
+  cellnumber: 'cell number',
+  cellphone: 'cell phone',
+
+  // Auth & API keys
+  apikey: 'api key',
+  secretkey: 'secret key',
+  accesskey: 'access key',
+  privatekey: 'private key',
+  clientsecret: 'client secret',
+  secretaccesskey: 'secret access key',
+  awssecretaccesskey: 'aws secret access key',
+  awssecretkey: 'aws secret key',
+  awssecret: 'aws secret',
+  authtoken: 'auth token',
+  authkey: 'auth key',
+  accesstoken: 'access token',
+  refreshtoken: 'refresh token',
+  bearertoken: 'bearer token',
+  apitoken: 'api token',
+  signingkey: 'signing key',
+  signingsecret: 'signing secret',
+  webhooksecret: 'webhook secret',
+  encryptionkey: 'encryption key',
+
+  // General form / multiline fields
+  commenttext: 'comment text',
+  messagetext: 'message text',
+  feedbacktext: 'feedback text',
+  descriptiontext: 'description text',
+  notetext: 'note text',
+};
+
+const PREFIXED_COMPOUND_REGEX =
+  /^(user|my|primary|secondary|work|personal|office|home|customer|client|employee|applicant|beneficiary|billing|shipping|company|bank|holder|owner|payee|sender|recipient)(accountnumber|accountno|acctno|acctnumber|bankaccount|bankacct|ifsccode|aadhaarnumber|aadharnumber|aadhaarno|aadharno|pannumber|pancard|panno|mobilenumber|mobileno|phonenumber|phoneno|contactnumber|contactno|emailaddress|emailid|cardnumber|cardno|creditcard|debitcard|upiid|apikey|secretkey|accesskey|privatekey|clientsecret|secretaccesskey|authtoken)$/;
+
+function splitRunTogetherWords(normalizedLowerText: string): string {
+  return normalizedLowerText.replace(/[a-z]+/g, (token) => {
+    const direct = RUN_TOGETHER_COMPOUNDS[token];
+    if (direct) return direct;
+
+    const prefixed = PREFIXED_COMPOUND_REGEX.exec(token);
+    if (prefixed && prefixed[1] && prefixed[2]) {
+      const suffixExpanded = RUN_TOGETHER_COMPOUNDS[prefixed[2]] ?? prefixed[2];
+      return `${prefixed[1]} ${suffixExpanded}`;
+    }
+
+    return token;
+  });
+}
+
 /**
- * Splits camelCase, underscores, and hyphens into space-separated words and
- * lowercases the result. Callers that lowercase raw metadata (such as
- * FieldObserver.buildContext) must run this BEFORE lowercasing so camelCase
- * boundaries (e.g. "panNumber" -> "pan number") are preserved.
+ * Splits camelCase, underscores, hyphens, and known run-together compound
+ * tokens into space-separated words and lowercases the result. Callers that
+ * lowercase raw metadata (such as FieldObserver.buildContext) must run this
+ * BEFORE lowercasing so camelCase boundaries (e.g. "panNumber" -> "pan number")
+ * are preserved.
  */
 export function normalizeContextText(text: string): string {
-  return text
+  const split = text
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
+
+  return splitRunTogetherWords(split);
 }
 
 function isAlphaNumChar(ch: string | undefined): boolean {

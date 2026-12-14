@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue?logo=typescript)](tsconfig.json)
 [![WXT Framework](https://img.shields.io/badge/Framework-WXT%200.21-orange?logo=vite)](https://wxt.dev)
-[![Tests](https://img.shields.io/badge/Tests-268%20Passing-brightgreen?logo=vitest)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-273%20Passing-brightgreen?logo=vitest)](tests/)
 [![Manifest V3](https://img.shields.io/badge/Manifest-V3-purple)](wxt.config.ts)
 
 ---
@@ -127,7 +127,7 @@ LeakLens/
 │       ├── risk/               # Risk assessment and multi-factor scoring
 │       ├── storage/            # Type-safe Zod schema, selective recovery, and chrome.storage wrapper
 │       └── types/              # Branded types & interface definitions
-├── tests/                      # Vitest unit & DOM test suite (268 tests across 17 files)
+├── tests/                      # Vitest unit & DOM test suite (273 tests across 17 files)
 │   └── unit/                   # Tests for algorithms, detectors, risk, and storage
 ├── demo.html                   # Local test page with pre-built form scenarios
 ├── package.json
@@ -142,7 +142,7 @@ LeakLens/
 LeakLens maintains 100% test pass rates across all algorithmic validators and detector suites:
 
 ```bash
-# Run complete test suite (268 tests across 17 files)
+# Run complete test suite (273 tests across 17 files)
 npm test
 
 # Run tests in watch mode

@@ -103,15 +103,37 @@ describe('AadhaarDetector — rejection cases', () => {
     expect(results).toHaveLength(0);
   });
 
-  it('rejects a valid 12-digit Aadhaar embedded inside a 16-digit separated number (2345 6789 0124 5678)', () => {
-    const embedded = `${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)} 5678`;
-    expect(DETECTOR.detect(makeRaw(embedded), buildCtx({ labelText: 'aadhaar' }))).toHaveLength(0);
+  it('rejects a valid 12-digit Aadhaar only when part of a 16-digit Luhn-valid card number', () => {
+    // Wait: P1 #8 test (2345 6789 0124 5678) used a non-Luhn 16-digit string and is kept below as positive detection.
+    // Real 16-digit Luhn-valid cards containing V1 (2345 6789 0124):
+    // 2345678901245673 (Luhn sum = 70) and 4114234567890124 (Luhn sum = 70)
     expect(
-      DETECTOR.detect(makeRaw(`${V1.slice(0, 4)}-${V1.slice(4, 8)}-${V1.slice(8)}-5678`), buildCtx()),
+      DETECTOR.detect(makeRaw(`${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)} 5673`), buildCtx({ labelText: 'aadhaar' })),
     ).toHaveLength(0);
     expect(
-      DETECTOR.detect(makeRaw(`9876 ${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)}`), buildCtx()),
+      DETECTOR.detect(makeRaw(`${V1.slice(0, 4)}-${V1.slice(4, 8)}-${V1.slice(8)}-5673`), buildCtx()),
     ).toHaveLength(0);
+    expect(
+      DETECTOR.detect(makeRaw(`4114 ${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)}`), buildCtx()),
+    ).toHaveLength(0);
+    expect(
+      DETECTOR.detect(makeRaw(`4114-${V1.slice(0, 4)}-${V1.slice(4, 8)}-${V1.slice(8)}`), buildCtx()),
+    ).toHaveLength(0);
+  });
+
+  it('detects Aadhaar preceded by a date (DOB 12/03/2001 2345 6789 0124), followed by numbers (2345 6789 0124 2 copies), or non-Luhn 16 digits', () => {
+    const dob = DETECTOR.detect(makeRaw('DOB 12/03/2001 2345 6789 0124'), buildCtx());
+    expect(dob).toHaveLength(1);
+    expect(dob[0]?.maskedPreview).toBe('2345XXXX0124');
+
+    const copies = DETECTOR.detect(makeRaw('2345 6789 0124 2 copies'), buildCtx());
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.maskedPreview).toBe('2345XXXX0124');
+
+    // Non-Luhn 16-digit sequence (2345678901245678 has Luhn sum 75) is NOT a Luhn-valid card, so Aadhaar matches
+    const nonLuhn = DETECTOR.detect(makeRaw(`${V1.slice(0, 4)} ${V1.slice(4, 8)} ${V1.slice(8)} 5678`), buildCtx());
+    expect(nonLuhn).toHaveLength(1);
+    expect(nonLuhn[0]?.maskedPreview).toBe('2345XXXX0124');
   });
 
   it('returns no results for empty string', () => {

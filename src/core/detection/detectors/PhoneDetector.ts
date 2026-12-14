@@ -29,6 +29,7 @@ const INTL_PHONE_REGEX =
 
 const SUPPRESS_AUTOCOMPLETE = ['tel', 'mobile', 'phone'];
 const CONTEXT_HIGH = ['phone', 'mobile', 'contact', 'whatsapp', 'call', 'number'];
+const SUPPRESS_PHRASES = ['mobile no', 'phone no', 'contact no', 'telephone', 'cell phone', 'cell number'];
 
 export class PhoneDetector implements Detector {
   readonly id = 'phone-v1';
@@ -44,9 +45,10 @@ export class PhoneDetector implements Detector {
 
     const text = value as string;
     const phoneContext = matchContextKeywords(context, CONTEXT_HIGH);
+    const suppressPhrase = matchContextKeywords(context, SUPPRESS_PHRASES);
 
-    // Suppress if the field is labelled for phone
-    if (phoneContext.length >= 2) return [];
+    // Suppress if the field is explicitly labelled for phone/mobile numbers
+    if (phoneContext.length >= 2 || suppressPhrase.length > 0) return [];
 
     const results: DetectionResult[] = [];
     const seenRanges = new Set<string>();

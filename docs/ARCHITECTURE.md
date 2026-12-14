@@ -100,6 +100,6 @@ LeakLens enforces a non-intrusive two-tier disclosure workflow:
 - **Language**: TypeScript (Strict Mode)
 - **UI Architecture**: React 18 (Options, Popup, Onboarding) + Vanilla Shadow DOM (Content Script Modal)
 - **Validation**: Zod (Schema validation for stored settings and managed enterprise policies)
-- **Test Framework**: Vitest (268 unit & DOM tests across 17 files covering checksums, detectors, risk scoring, field observation, UI toggles, and storage recovery)
+- **Test Framework**: Vitest (273 unit & DOM tests across 17 files covering checksums, detectors, risk scoring, field observation, UI toggles, and storage recovery)
 - **Targets**: Chrome (Manifest V3), Edge (Manifest V3), Firefox (Manifest V2 Gecko)
 
